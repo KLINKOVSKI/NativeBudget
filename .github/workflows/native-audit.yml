@@ -1,0 +1,30 @@
+name: Audit NativeBudget
+on:
+  push:
+    branches: [codex/verify-calendar-recurring]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run core test suite
+        run: |
+          swiftc -warnings-as-errors Shared/BudgetCore.swift Shared/FinanceBackup.swift Shared/SchedulePattern.swift Tests/CoreTests.swift -o "$RUNNER_TEMP/nativebudget-tests"
+          "$RUNNER_TEMP/nativebudget-tests"
+      - name: Run fixture and calculation audit
+        env:
+          TZ: Europe/Paris
+        run: |
+          swiftc -warnings-as-errors Shared/BudgetCore.swift Shared/FinanceBackup.swift Shared/SchedulePattern.swift Tests/TemporaryAudit.swift -o "$RUNNER_TEMP/nativebudget-audit"
+          "$RUNNER_TEMP/nativebudget-audit" Tests/TemporaryDemo.json
+      - name: Build iPhone app and widget
+        run: |
+          set -o pipefail
+          xcodebuild -project NativeBudget.xcodeproj -scheme NativeBudget -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/native-audit" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build > "$RUNNER_TEMP/build.log" 2>&1 || { tail -120 "$RUNNER_TEMP/build.log"; exit 1; }
+      - name: Check simulator availability
+        run: xcrun simctl list devices available
