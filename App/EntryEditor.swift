@@ -13,7 +13,8 @@ struct EntryEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @AppStorage("workspaceTheme") private var themeName = "Cream"
-    @State private var step = 0
+    @State private var history = MerchantHistory()
+    @State private var choseCategory = false
     @State private var showCategories = false
     let existing: StoredEntry?
     let categoryHistory: [EntryKind: [String]]
@@ -29,17 +30,18 @@ struct EntryEditor: View {
     @State private var error: String?
     @State private var confirmingRemoval = false
 
-    init(date: Date, existing: StoredEntry? = nil, initialKind: EntryKind = .expense,
+    init(date: Date, existing: StoredEntry? = nil, repeatFrom: LedgerEntry? = nil, initialKind: EntryKind = .expense,
          categoryHistory: [EntryKind: [String]] = [:]) {
         self.existing = existing
         self.categoryHistory = categoryHistory
-        let record = existing?.value
-        _date = State(initialValue: record?.date ?? date)
+        let record = existing?.value ?? repeatFrom
+        _date = State(initialValue: existing?.date ?? date)
+        _choseCategory = State(initialValue: repeatFrom != nil)
         _merchant = State(initialValue: record?.merchant ?? "")
         _amount = State(initialValue: record.map { Self.amountText($0.cents) } ?? "")
         _category = State(initialValue: record?.category ?? "")
         _kind = State(initialValue: record?.kind ?? initialKind)
-        _notes = State(initialValue: record?.notes ?? "")
+        _notes = State(initialValue: existing?.notes ?? "")
         _subcategory = State(initialValue: record?.subcategory ?? "")
         _included = State(initialValue: record?.included ?? true)
         _splits = State(initialValue: record?.splits?.map {
@@ -48,37 +50,39 @@ struct EntryEditor: View {
     }
 
     private var theme: WorkspaceTheme { .named(themeName) }
-    private var title: String {
-        if existing != nil { return "Edit transaction" }
-        return ["Add transaction", "Choose a category", "Review transaction"][step]
+    private var effectiveCategory: String {
+        if existing != nil || choseCategory { return category }
+        return history.suggestion(for: merchant, kind: kind) ?? ""
     }
-    private var hasName: Bool { !merchant.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
-        EditorPage(title: title, theme: theme, progress: existing == nil ? (step + 1, 3) : nil,
-                   back: existing == nil && step > 0 ? { move(to: step - 1) } : nil,
-                   close: { dismiss() }, actionTitle: existing != nil || step == 2 ? "Save transaction" : "Continue",
-                   action: advance) {
+        EditorPage(title: existing == nil ? "Add transaction" : "Edit transaction", theme: theme,
+                   close: { dismiss() }, actionTitle: "Save transaction", action: save) {
+            transactionFields
+            if let error { Text(error).font(.subheadline).foregroundStyle(theme.negative) }
+            categoryButton
             if existing != nil {
-                transactionFields
-                categoryButton
                 detailFields
                 removalActions
             } else {
-                switch step {
-                case 0: transactionFields
-                case 1: categoryGrid
-                default:
-                    categoryButton
-                    detailFields
+                if kind == .expense {
+                    QuickCategories(theme: theme, selected: effectiveCategory, choose: chooseCategory)
+                }
+                DisclosureGroup("Notes and details") {
+                    detailFields.padding(.top, 8)
                 }
             }
-            if let error { Text(error).font(.subheadline).foregroundStyle(theme.negative) }
+        }
+        .task {
+            guard existing == nil else { return }
+            do { history = try BudgetStore.merchantHistory(context) }
+            catch { self.error = error.localizedDescription }
         }
         .sheet(isPresented: $showCategories) {
             EditorPage(title: "Choose a category", theme: theme, close: { showCategories = false },
                        actionTitle: "Done", action: { showCategories = false }) {
-                categoryGrid
+                CategoryGrid(kind: kind, selection: Binding(get: { effectiveCategory }, set: chooseCategory),
+                             theme: theme, additionalNames: categoryHistory[kind] ?? [])
             }
         }
         .confirmationDialog("Remove this transaction?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
@@ -87,14 +91,18 @@ struct EntryEditor: View {
         }
     }
 
-    private var categoryGrid: some View {
-        CategoryGrid(kind: kind, selection: $category, theme: theme, additionalNames: categoryHistory[kind] ?? [])
+    private func chooseCategory(_ name: String) {
+        category = name
+        choseCategory = true
+        showCategories = false
     }
 
     private var transactionFields: some View {
         VStack(spacing: 14) {
             EditorChoices(options: EntryKind.allCases.map { ($0, $0.title) }, selection: $kind, theme: theme)
-                .onChange(of: kind) { _, _ in if existing == nil { category = "" } }
+                .onChange(of: kind) { _, _ in
+                    if existing == nil { category = ""; choseCategory = false }
+                }
             EditorPanel(theme: theme) {
                 Text("Amount (€)").font(.subheadline.weight(.medium)).foregroundStyle(theme.muted)
                 TextField("0.00", text: $amount)
@@ -102,7 +110,11 @@ struct EntryEditor: View {
                     .keyboardType(existing == nil ? .decimalPad : .numbersAndPunctuation)
                     .accessibilityLabel("Amount in euros")
                 Divider()
-                TextField("Name or merchant", text: $merchant).textInputAutocapitalization(.words)
+                TextField(existing == nil ? "Merchant or name (optional)" : "Name or merchant", text: $merchant)
+                    .textInputAutocapitalization(.words)
+                if existing == nil {
+                    RecentMerchants(history: history, kind: kind, merchant: $merchant, theme: theme)
+                }
                 Divider()
                 DatePicker("Date", selection: $date, displayedComponents: .date).datePickerStyle(.compact)
             }
@@ -113,9 +125,12 @@ struct EntryEditor: View {
         Button { showCategories = true } label: {
             EditorPanel(theme: theme) {
                 HStack {
-                    Label(category.isEmpty ? "Choose a category" : category, systemImage: "tag")
+                    Label(effectiveCategory.isEmpty ? "Choose a category" : effectiveCategory, systemImage: "tag")
                         .font(.subheadline.weight(.semibold))
                     Spacer()
+                    if existing == nil && !choseCategory && !effectiveCategory.isEmpty {
+                        Text("Suggested").font(.caption).foregroundStyle(theme.muted)
+                    }
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                 }
             }
@@ -169,21 +184,6 @@ struct EntryEditor: View {
         }.font(.subheadline)
     }
 
-    private func move(to next: Int) {
-        error = nil
-        withAnimation(.easeInOut(duration: 0.2)) { step = next }
-    }
-
-    private func advance() {
-        guard hasName else { error = "Enter a name or merchant."; return }
-        if existing != nil || step == 2 { save(); return }
-        do {
-            let cents = try Money.cents(amount)
-            guard cents > 0 || kind == .expense else { throw BudgetError.invalidAmount }
-            move(to: step + 1)
-        } catch { self.error = error.localizedDescription }
-    }
-
     private static func amountText(_ cents: Int64) -> String {
         NSDecimalNumber(decimal: Decimal(cents) / 100).stringValue
     }
@@ -202,8 +202,12 @@ struct EntryEditor: View {
             }
             let fallback = kind == .expense ? "Uncategorized" : kind.title
             let name = merchant.trimmingCharacters(in: .whitespacesAndNewlines)
-            let group = category.trimmingCharacters(in: .whitespacesAndNewlines)
-            var entry = LedgerEntry(date: date, merchant: name, cents: cents,
+            let group = effectiveCategory.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty || (existing == nil && !group.isEmpty) else {
+                error = existing == nil ? "Choose a category or enter a name." : "Enter a name or merchant."
+                return
+            }
+            var entry = LedgerEntry(date: date, merchant: name.isEmpty ? group : name, cents: cents,
                                     category: group.isEmpty ? fallback : group, kind: kind)
             entry.notes = notes
             entry.card = existing?.card
@@ -239,6 +243,170 @@ struct EntryEditor: View {
             WidgetCenter.shared.reloadAllTimelines()
             dismiss()
         } catch { context.rollback(); self.error = error.localizedDescription }
+    }
+}
+
+extension StoredEntry {
+    var needsCategory: Bool {
+        kindRaw == EntryKind.expense.rawValue && (category.isEmpty || category == "Uncategorized")
+            && (splitData == nil || value.splits?.isEmpty == true)
+    }
+}
+
+struct CategoryReview: View {
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    @State private var choices: [String: String] = [:]
+    @State private var editing: MerchantGroup?
+    @State private var history = MerchantHistory()
+    @State private var error: String?
+    let entries: [StoredEntry]
+    let categoryNames: [String]
+    let theme: WorkspaceTheme
+
+    private struct MerchantGroup: Identifiable {
+        let id: String
+        let merchant: String
+        let payments: [StoredEntry]
+    }
+
+    private var groups: [MerchantGroup] {
+        Dictionary(grouping: entries) { entry in
+            let key = MerchantHistory.key(entry.merchant)
+            return MerchantHistory.canGroup(key) ? "merchant:" + key : "entry:" + entry.id
+        }.compactMap { key, payments -> MerchantGroup? in
+            guard let first = payments.first else { return nil }
+            return MerchantGroup(id: key, merchant: first.merchant, payments: payments)
+        }.sorted {
+            if $0.payments.count != $1.payments.count { return $0.payments.count > $1.payments.count }
+            return $0.id < $1.id
+        }
+    }
+
+    var body: some View {
+        let rows = groups
+        let count = rows.filter { choices[$0.id] != nil }.reduce(0) { $0 + $1.payments.count }
+        EditorPage(title: "Categorize expenses", theme: theme, close: { dismiss() },
+                   actionTitle: count == 0 ? "Done" : (count == 1 ? "Apply to 1 expense" : "Apply to \(count) expenses"), action: save) {
+            Text("Choose once per merchant for this budget period. Tap a selection to change it.")
+                .font(.subheadline).foregroundStyle(theme.muted)
+            LazyVStack(spacing: 10) {
+                ForEach(rows) { group in
+                    EditorPanel(theme: theme) {
+                        Button { editing = group } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(group.merchant).font(.headline)
+                                    Text(choices[group.id] ?? "Choose a category")
+                                        .foregroundStyle(theme.gold)
+                                }
+                                Spacer()
+                                Text(Money.format(group.payments.reduce(Int64(0)) { $0 + $1.cents }))
+                                    .font(.subheadline.weight(.semibold))
+                                Image(systemName: "chevron.right").font(.caption)
+                            }.frame(minHeight: 44)
+                        }.buttonStyle(.plain)
+                        if group.payments.count == 1, let first = group.payments.first {
+                            Text(first.date.formatted(date: .abbreviated, time: .omitted))
+                                .font(.caption).foregroundStyle(theme.muted)
+                        } else {
+                            DisclosureGroup("\(group.payments.count) payments") {
+                                ForEach(group.payments) { payment in
+                                    LabeledContent(payment.date.formatted(date: .abbreviated, time: .omitted),
+                                                   value: Money.format(payment.cents))
+                                }
+                            }.font(.subheadline)
+                        }
+                        if choices[group.id] != nil {
+                            Button("Clear selection") { choices[group.id] = nil }.font(.caption)
+                        } else if let suggestion = history.suggestion(for: group.merchant, kind: .expense) {
+                            Button("Use \(suggestion)") { choices[group.id] = suggestion }
+                                .font(.subheadline.weight(.semibold))
+                        }
+                    }
+                }
+            }
+        }
+        .task {
+            do { history = try BudgetStore.merchantHistory(context) }
+            catch { self.error = error.localizedDescription }
+        }
+        .sheet(item: $editing) { group in
+            EditorPage(title: group.merchant, theme: theme, close: { editing = nil },
+                       actionTitle: "Cancel", action: { editing = nil }) {
+                QuickCategories(theme: theme, selected: choices[group.id] ?? "") { choose($0, for: group) }
+                CategoryGrid(kind: .expense, selection: Binding(
+                    get: { choices[group.id] ?? "" }, set: { choose($0, for: group) }
+                ), theme: theme, additionalNames: categoryNames + Array(choices.values))
+            }
+        }
+        .alert("Categorize expenses", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK") { error = nil }
+        } message: { Text(error ?? "") }
+    }
+
+    private func choose(_ name: String, for group: MerchantGroup) {
+        choices[group.id] = name.isEmpty ? nil : name
+        editing = nil
+    }
+
+    private func save() {
+        guard !choices.isEmpty else { dismiss(); return }
+        for group in groups {
+            guard let name = choices[group.id] else { continue }
+            for entry in group.payments where entry.needsCategory { entry.category = name }
+        }
+        do {
+            try context.save()
+            WidgetCenter.shared.reloadAllTimelines()
+            dismiss()
+        } catch {
+            context.rollback()
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+struct RecentMerchants: View {
+    let history: MerchantHistory
+    let kind: EntryKind
+    @Binding var merchant: String
+    let theme: WorkspaceTheme
+
+    var body: some View {
+        let names = history.matches(merchant, kind: kind)
+        if !names.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack {
+                    ForEach(names, id: \.self) { name in
+                        Button { merchant = name } label: {
+                            Label(name, systemImage: "clock.arrow.circlepath")
+                                .font(.subheadline).padding(.horizontal, 12).frame(minHeight: 44)
+                                .background(theme.background, in: Capsule())
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct QuickCategories: View {
+    let theme: WorkspaceTheme
+    let selected: String
+    let choose: (String) -> Void
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 8)], spacing: 8) {
+            ForEach(["Needs", "Wants", "Culture", "Unexpected"], id: \.self) { name in
+                Button { choose(name) } label: {
+                    Text(name).font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .foregroundStyle(selected == name ? Color.white : theme.ink)
+                        .background(selected == name ? theme.deep : theme.surface, in: RoundedRectangle(cornerRadius: 12))
+                }.buttonStyle(.plain).accessibilityAddTraits(selected == name ? .isSelected : [])
+            }
+        }
     }
 }
 

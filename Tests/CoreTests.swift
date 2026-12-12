@@ -3,6 +3,7 @@ import Foundation
 @main struct CoreTests {
     // All fixture transactions, merchants, dates and amounts are synthetic.
     static func main() throws {
+        testMerchantHistory()
         let csv = "date;merchant;amount;category;type;currency\n2020-12-01;Example income;1000;Income;income;EUR\n2020-12-02;\"Shop; A\";24,50;Groceries;expense;EUR\n2020-12-02;\"Shop; A\";24,50;Groceries;expense;EUR\n2020-12-03;Example savings;100;Savings;savings;EUR\n2020-11-30;Other;99;Other;expense;EUR"
         let entries = try CSVImport.parse(csv)
         precondition(entries.count == 5)
@@ -108,6 +109,30 @@ import Foundation
             fatalError("Accepted a classified export")
         } catch is BudgetError {}
         print("PASS: positional Wallet CSV, repair/skip counts, signed corrections, literal dates, legacy IDs and duplicate counts")
+    }
+
+    static func testMerchantHistory() {
+        let coffee = LedgerEntry(merchant: "Café", cents: 350, category: "Coffee", kind: .expense)
+        var split = coffee
+        split.category = "Mixed"
+        split.splits = [.init(category: "Food", subcategory: "", cents: 350)]
+        var unknown = coffee
+        unknown.category = "Uncategorized"
+        let history = MerchantHistory(entries: [unknown, split, coffee, coffee])
+        precondition(history.suggestion(for: " CAFÉ ", kind: .expense) == "Coffee")
+        precondition(history.suggestion(for: "Café", kind: .income) == nil)
+        precondition(history.suggestion(for: "Café Express", kind: .expense) == nil)
+        precondition(history.matches("Ca", kind: .expense) == ["Café"])
+        var conflicting = coffee
+        conflicting.category = "Meals"
+        precondition(MerchantHistory(entries: [coffee, conflicting]).suggestion(for: "Café", kind: .expense) == nil)
+        var backup = FinanceBackup()
+        backup.state["categories"] = [["id": "food", "name": "Dining"]]
+        backup.state["rules"] = [["pattern": "cafe", "category": "food"]]
+        let ruled = MerchantHistory(entries: [coffee], backup: backup)
+        precondition(ruled.suggestion(for: "Café", kind: .expense) == "Dining")
+        precondition(!MerchantHistory.canGroup("apple pay") && !MerchantHistory.canGroup("correction"))
+        print("PASS: merchant suggestions, conflicting categories, split exclusion, rule priority and recent names")
     }
 
     static func testCategoryCatalog() {

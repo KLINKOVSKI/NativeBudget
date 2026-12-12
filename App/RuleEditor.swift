@@ -7,6 +7,8 @@ struct RuleEditor: View {
     @AppStorage("workspaceTheme") private var themeName = "Cream"
     @State private var step = 0
     @State private var editingCategory = false
+    @State private var history = MerchantHistory()
+    @State private var choseCategory = false
     @State private var name: String
     @State private var amount: String
     @State private var category: String
@@ -40,6 +42,10 @@ struct RuleEditor: View {
     }
 
     private var theme: WorkspaceTheme { .named(themeName) }
+    private var effectiveCategory: String {
+        if existing != nil || choseCategory { return category }
+        return history.suggestion(for: name, kind: kind) ?? ""
+    }
 
     var body: some View {
         EditorPage(title: step == 0 ? (existing == nil ? "New recurring item" : "Edit recurring item") : "Set the schedule",
@@ -49,10 +55,19 @@ struct RuleEditor: View {
             if step == 0 { paymentFields } else { scheduleFields }
             if let error { Text(error).font(.subheadline).foregroundStyle(theme.negative) }
         }
+        .task {
+            guard existing == nil else { return }
+            do { history = try BudgetStore.merchantHistory(context) }
+            catch { self.error = error.localizedDescription }
+        }
         .sheet(isPresented: $editingCategory) {
             EditorPage(title: "Choose a category", theme: theme, close: { editingCategory = false },
                        actionTitle: "Done", action: { editingCategory = false }) {
-                CategoryGrid(kind: kind, selection: $category, theme: theme, additionalNames: categoryHistory[kind] ?? [])
+                CategoryGrid(kind: kind, selection: Binding(get: { effectiveCategory }, set: { value in
+                    category = value
+                    choseCategory = true
+                    editingCategory = false
+                }), theme: theme, additionalNames: categoryHistory[kind] ?? [])
             }
         }
     }
@@ -60,7 +75,9 @@ struct RuleEditor: View {
     private var paymentFields: some View {
         VStack(spacing: 14) {
             EditorChoices(options: EntryKind.allCases.map { ($0, $0.title) }, selection: $kind, theme: theme)
-                .onChange(of: kind) { _, _ in if existing == nil { category = "" } }
+                .onChange(of: kind) { _, _ in
+                    if existing == nil { category = ""; choseCategory = false }
+                }
             EditorPanel(theme: theme) {
                 Text("Amount (€)").font(.subheadline.weight(.medium)).foregroundStyle(theme.muted)
                 TextField("0.00", text: $amount)
@@ -68,11 +85,17 @@ struct RuleEditor: View {
                     .keyboardType(.decimalPad).accessibilityLabel("Amount in euros")
                 Divider()
                 TextField("Name", text: $name).textInputAutocapitalization(.words)
+                if existing == nil {
+                    RecentMerchants(history: history, kind: kind, merchant: $name, theme: theme)
+                }
                 Divider()
                 Button { editingCategory = true } label: {
                     HStack {
-                        Label(category.isEmpty ? "Choose a category" : category, systemImage: "tag")
+                        Label(effectiveCategory.isEmpty ? "Choose a category" : effectiveCategory, systemImage: "tag")
                         Spacer()
+                        if existing == nil && !choseCategory && !effectiveCategory.isEmpty {
+                            Text("Suggested").font(.caption).foregroundStyle(theme.muted)
+                        }
                         Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                     }.frame(minHeight: 32)
                 }.buttonStyle(.plain)
@@ -200,7 +223,7 @@ struct RuleEditor: View {
             let rule = existing ?? RecurringRule(name: name, cents: cents, category: category, kind: kind, day: day)
             rule.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
             rule.cents = cents
-            let categoryName = category.trimmingCharacters(in: .whitespacesAndNewlines)
+            let categoryName = effectiveCategory.trimmingCharacters(in: .whitespacesAndNewlines)
             rule.category = categoryName.isEmpty ? "Uncategorized" : categoryName
             rule.kindRaw = kind.rawValue
             rule.day = day
