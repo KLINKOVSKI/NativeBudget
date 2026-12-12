@@ -221,6 +221,25 @@ struct RootView: View {
         } message: { Text("Planned income is separate from received transactions.") }
         .alert("Finance", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) { Button("OK") { message = nil } } message: { Text(message ?? "") }
         .task {
+            if let screen = ProcessInfo.processInfo.environment["NATIVE_BUDGET_AUDIT"],
+               let fixture = Bundle.main.url(forResource: "TemporaryDemo", withExtension: "json") {
+                do {
+                    let backup = try FinanceBackup(data: Data(contentsOf: fixture))
+                    let restored = try BudgetStore.restoreBackup(backup, into: context)
+                    preferencesData = try JSONEncoder().encode(restored.workspacePreferences())
+                    startDay = restored.periodStart
+                    if let date = CSVImport.walletDate(screen == "forecast" ? "2027-01-12" : "2026-12-12") {
+                        selectPeriod(date)
+                        selectedDay = date
+                    }
+                    tab = ["goals": 0, "activity": 1, "stats": 3][screen] ?? 2
+                    budgetView = screen == "forecast" ? 2 : screen == "budget" ? 1 : 0
+                    return
+                } catch {
+                    message = error.localizedDescription
+                    return
+                }
+            }
             if !period.contains(Date()) { shift(-1) }
             BudgetStore.synchronizeWidget(startDay: startDay)
         }
