@@ -36,6 +36,15 @@ public struct LedgerEntry: Codable, Identifiable, Equatable {
         if let splits, !splits.isEmpty { return splits }
         return [.init(category: category, subcategory: subcategory ?? "", cents: cents)]
     }
+    mutating func reverseExpenseDirection() {
+        guard kind == .expense else { return }
+        cents = -cents
+        splits = splits?.map { part in
+            var reversed = part
+            reversed.cents = -part.cents
+            return reversed
+        }
+    }
     public init(id: String = UUID().uuidString, date: Date = Date(), merchant: String, cents: Int64, category: String, kind: EntryKind, source: String = "manual") {
         self.id = id; self.date = date; self.merchant = merchant; self.cents = cents; self.category = category; self.kind = kind; self.source = source
     }
@@ -52,6 +61,15 @@ public enum BudgetError: LocalizedError {
     }
 }
 public enum Money {
+    static func transactionCents(_ text: String, kind: EntryKind, refund: Bool) throws -> Int64 {
+        let value = try cents(text)
+        guard kind == .expense else {
+            guard value > 0 else { throw BudgetError.invalidAmount }
+            return value
+        }
+        return refund ? -abs(value) : abs(value)
+    }
+
     public static func cents(_ text: String) throws -> Int64 {
         let s = text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "€", with: "").replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "\u{00a0}", with: "").replacingOccurrences(of: ",", with: ".")
         guard s.range(of: #"^[+-]?\d+(\.\d{1,2})?$"#, options: .regularExpression) != nil,

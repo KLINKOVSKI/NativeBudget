@@ -276,7 +276,11 @@ enum BudgetStore {
                 let old = oldRow.entry
                 let new = newRow.entry
                 guard let entry = byID[old.id] ?? oldRow.legacyID.flatMap({ byID[$0] }) else { continue }
-                entry.cents = entry.cents == old.cents ? new.cents : -entry.cents
+                guard entry.kindRaw == EntryKind.expense.rawValue else { continue }
+                var value = entry.value
+                value.reverseExpenseDirection()
+                if entry.cents == old.cents { value.cents = new.cents }
+                try entry.apply(value)
                 if entry.category == old.category { entry.category = new.category }
                 if entry.kindRaw == old.kind.rawValue { entry.kindRaw = new.kind.rawValue }
                 if entry.subcategory == old.subcategory { entry.subcategory = new.subcategory }

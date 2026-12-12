@@ -3,6 +3,7 @@ import Foundation
 @main struct CoreTests {
     // All fixture transactions, merchants, dates and amounts are synthetic.
     static func main() throws {
+        try testTrackingDirection()
         testMerchantHistory()
         let csv = "date;merchant;amount;category;type;currency\n2020-12-01;Example income;1000;Income;income;EUR\n2020-12-02;\"Shop; A\";24,50;Groceries;expense;EUR\n2020-12-02;\"Shop; A\";24,50;Groceries;expense;EUR\n2020-12-03;Example savings;100;Savings;savings;EUR\n2020-11-30;Other;99;Other;expense;EUR"
         let entries = try CSVImport.parse(csv)
@@ -109,6 +110,30 @@ import Foundation
             fatalError("Accepted a classified export")
         } catch is BudgetError {}
         print("PASS: positional Wallet CSV, repair/skip counts, signed corrections, literal dates, legacy IDs and duplicate counts")
+    }
+
+    static func testTrackingDirection() throws {
+        let income = LedgerEntry(merchant: "Salary", cents: 100000, category: "Salary", kind: .income)
+        func remaining(_ expense: LedgerEntry) -> Int64 {
+            WorkspaceTotals(entries: [income, expense], pending: [], groups: [], income: 0, key: "2026-12").remaining
+        }
+        for amount in ["100", "-100"] {
+            let purchase = try Money.transactionCents(amount, kind: .expense, refund: false)
+            let refund = try Money.transactionCents(amount, kind: .expense, refund: true)
+            precondition(remaining(LedgerEntry(merchant: "Shop", cents: purchase, category: "Food", kind: .expense)) == 90000)
+            precondition(remaining(LedgerEntry(merchant: "Shop", cents: refund, category: "Food", kind: .expense)) == 110000)
+            let rows = try CSVImport.walletRows("2026-12-12;Shop;\(amount);Card").rows
+            let sign = amount.hasPrefix("-") ? -1 : 1
+            let payment = CSVImport.walletEntries(rows, purchaseSign: sign)[0].entry
+            precondition(remaining(payment) == 90000)
+            var reversed = CSVImport.walletEntries(rows, purchaseSign: -sign)[0].entry
+            reversed.splits = [.init(category: "Food", subcategory: "", cents: -7000),
+                               .init(category: "Home", subcategory: "", cents: -3000)]
+            precondition(remaining(reversed) == 110000)
+            reversed.reverseExpenseDirection()
+            precondition(reversed.id == payment.id && reversed.cents == payment.cents && remaining(reversed) == 90000)
+        }
+        print("PASS: Tracking purchase and refund directions, both Wallet conventions and split sign reversal")
     }
 
     static func testMerchantHistory() {
