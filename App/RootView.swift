@@ -16,7 +16,9 @@ struct RootView: View {
     @AppStorage("csvBookmark") private var bookmark: Data = Data()
     @State private var month = Date()
     @State private var tab = 0
-    @State private var adding = false, importing = false, addRule = false
+    @State private var adding = false
+    @State private var importing = false
+    @State private var addRule = false
     @State private var editEntry: StoredEntry?
     @State private var message: String?
     private var monthly: [StoredEntry] { entries.filter { Calendar.current.isDate($0.date, equalTo: month, toGranularity: .month) } }
@@ -162,7 +164,10 @@ struct EntryEditor: View {
     @Environment(\.modelContext) private var context
     var existing: StoredEntry?
     @State private var date: Date
-    @State private var merchant: String, amount: String, category: String, kind: EntryKind
+    @State private var merchant: String
+    @State private var amount: String
+    @State private var category: String
+    @State private var kind: EntryKind
     @State private var error: String?
     init(date: Date, existing: StoredEntry? = nil) {
         self.existing = existing; _date = State(initialValue: existing?.date ?? (Calendar.current.isDate(date, equalTo: Date(), toGranularity: .month) ? Date() : date)); _merchant = State(initialValue: existing?.merchant ?? ""); _amount = State(initialValue: existing.map { NSDecimalNumber(decimal: Decimal($0.cents) / 100).stringValue } ?? ""); _category = State(initialValue: existing?.category ?? ""); _kind = State(initialValue: existing.flatMap { EntryKind(rawValue: $0.kindRaw) } ?? .expense)
@@ -186,7 +191,11 @@ struct EntryEditor: View {
 struct RuleEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
-    @State private var name = "", amount = "", category = "", kind = EntryKind.expense, day = 1
+    @State private var name = ""
+    @State private var amount = ""
+    @State private var category = ""
+    @State private var kind = EntryKind.expense
+    @State private var day = 1
     @State private var error: String?
     var body: some View {
         NavigationStack { Form {
