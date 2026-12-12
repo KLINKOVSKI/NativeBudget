@@ -57,6 +57,7 @@ import Foundation
         let more = WorkspaceTotals(entries: [recorded, posted, uncategorized], pending: [], groups: [group, savings], income: 100000, key: "2024-1")
         precondition(more.actualExpenses == 18500 && more.rows.count == 3)
         try walletCompatibility()
+        testCategoryCatalog()
         try financeBackupCompatibility()
         testSchedulePatterns(calendar)
         let loan = PlanningMath.loan(principal: 1_200, annualPercent: 0, months: 12)
@@ -91,6 +92,15 @@ import Foundation
         precondition(entries[0].legacyID == old.first?.id)
         let headerless = try CSVImport.walletRows("2026/12/09;Example Merchant;1.234,56 EUR;Card")
         precondition(headerless.rows.first?.rawCents == 123456)
+        let appended = "\u{feff}\r\n  \r\n" +
+            "09/12/2026, 16:22;Example Bakery;4,50 €;Example Card\r\n" +
+            "2026-12-10T09:14:00+01:00;Example Grocer;1 234,56 EUR;Another Card\r\n"
+        let shortcut = try CSVImport.walletRows(appended)
+        precondition(shortcut.skipped == 0 && shortcut.repaired == 0)
+        precondition(shortcut.rows.map(\.rawCents) == [450, 123456])
+        precondition(shortcut.rows.map(\.card) == ["Example Card", "Another Card"])
+        precondition(CSVImport.walletEntries(shortcut.rows).map { FinanceBackup.dateKey($0.entry.date) } ==
+                     ["2026-12-09", "2026-12-10"])
         let tab = try CSVImport.walletRows("Date\tMerchant\tAmount\tCard\n09/12/2026\tExample Merchant\t24,90 EUR\t")
         precondition(tab.rows.first?.card == "" && tab.rows.first?.rawCents == 2490)
         do {
@@ -98,6 +108,22 @@ import Foundation
             fatalError("Accepted a classified export")
         } catch is BudgetError {}
         print("PASS: positional Wallet CSV, repair/skip counts, signed corrections, literal dates, legacy IDs and duplicate counts")
+    }
+
+    static func testCategoryCatalog() {
+        let fresh = CategoryCatalog.sections(for: .expense, groups: []).flatMap(\.categories)
+        precondition(Set(["Groceries", "Restaurants", "Shopping", "Entertainment & other", "Fuel", "Rent"]).isSubset(of: Set(fresh)))
+        let group = WorkspaceGroup(name: "Household", kind: .expense,
+                                   categories: ["GROCERIES", "Home office"], colorIndex: 0)
+        let imported = CategoryCatalog.sections(for: .expense, groups: [group], additional: ["Craft supplies"])
+        precondition(imported.first?.name == "Household")
+        precondition(imported.flatMap(\.categories).filter { $0.lowercased() == "groceries" } == ["GROCERIES"])
+        precondition(imported.flatMap(\.categories).contains("Craft supplies"))
+        let bySection = CategoryCatalog.sections(for: .expense, groups: [group], search: "food & dining")
+        precondition(bySection.flatMap(\.categories).contains("Groceries"))
+        let income = CategoryCatalog.sections(for: .income, groups: [group]).flatMap(\.categories)
+        precondition(income.contains("Salary") && !income.contains("Home office") && !income.contains("Rent"))
+        print("PASS: built-in category presets, imported names, history, search and transaction types")
     }
 
     static func financeBackupCompatibility() throws {

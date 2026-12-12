@@ -4,7 +4,9 @@ import SwiftData
 struct RuleEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
-    @AppStorage("workspacePreferences.v1") private var preferencesData = Data()
+    @AppStorage("workspaceTheme") private var themeName = "Cream"
+    @State private var step = 0
+    @State private var editingCategory = false
     @State private var name: String
     @State private var amount: String
     @State private var category: String
@@ -17,9 +19,12 @@ struct RuleEditor: View {
     @State private var hasEnd: Bool
     @State private var error: String?
     let existing: RecurringRule?
+    let categoryHistory: [EntryKind: [String]]
 
-    init(initialKind: EntryKind = .expense, existing: RecurringRule? = nil) {
+    init(initialKind: EntryKind = .expense, existing: RecurringRule? = nil,
+         categoryHistory: [EntryKind: [String]] = [:]) {
         self.existing = existing
+        self.categoryHistory = categoryHistory
         let previous = existing?.pattern ?? SchedulePattern()
         _name = State(initialValue: existing?.name ?? "")
         _amount = State(initialValue: existing.map { NSDecimalNumber(decimal: Decimal($0.cents) / 100).stringValue } ?? "")
@@ -33,53 +38,82 @@ struct RuleEditor: View {
         _hasEnd = State(initialValue: previous.end != nil)
     }
 
+    private var theme: WorkspaceTheme { .named(themeName) }
+
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Payment") {
-                    TextField("Name", text: $name)
-                    TextField("Amount (EUR)", text: $amount).keyboardType(.decimalPad)
-                    TextField("Category", text: $category)
-                    if !suggestedCategories.isEmpty {
-                        Menu("Choose existing category") {
-                            ForEach(suggestedCategories, id: \.self) { name in
-                                Button(name) { category = name }
-                            }
-                        }
-                    }
-                    Picker("Type", selection: $kind) {
-                        ForEach(EntryKind.allCases) { Text($0.title).tag($0) }
-                    }
-                }
-                Section("Schedule") {
-                    Toggle("Active", isOn: $pattern.active)
-                    Picker("Frequency", selection: $pattern.frequency) {
-                        ForEach(SchedulePattern.Frequency.allCases) { Text($0.title).tag($0) }
-                    }
-                    Stepper("Interval: \(pattern.every)", value: $pattern.every, in: 1...365)
-                    scheduleDays
-                    Toggle("Set start date", isOn: $hasStart)
-                    if hasStart { DatePicker("Starts", selection: $start, displayedComponents: .date) }
-                    Toggle("Set end date", isOn: $hasEnd)
-                    if hasEnd { DatePicker("Ends", selection: $end, displayedComponents: .date) }
-                }
-                if let error { Text(error).foregroundStyle(.red) }
-            }
-            .navigationTitle(existing == nil ? "New recurring item" : "Edit recurring item")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", action: save).disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
+        EditorPage(title: step == 0 ? (existing == nil ? "New recurring item" : "Edit recurring item") : "Set the schedule",
+                   theme: theme, progress: (step + 1, 2), back: step > 0 ? { move(to: 0) } : nil,
+                   close: { dismiss() }, actionTitle: step == 0 ? "Continue" : "Save recurring item",
+                   action: advance) {
+            if step == 0 { paymentFields } else { scheduleFields }
+            if let error { Text(error).font(.subheadline).foregroundStyle(theme.negative) }
+        }
+        .sheet(isPresented: $editingCategory) {
+            EditorPage(title: "Choose a category", theme: theme, close: { editingCategory = false },
+                       actionTitle: "Done", action: { editingCategory = false }) {
+                CategoryGrid(kind: kind, selection: $category, theme: theme, additionalNames: categoryHistory[kind] ?? [])
             }
         }
     }
 
-    private var suggestedCategories: [String] {
-        let groups = (try? JSONDecoder().decode(WorkspacePreferences.self, from: preferencesData))?.groups ?? []
-        let names = groups.filter { $0.kind == kind || (kind == .expense && $0.items != nil) }.flatMap(\.categories)
-        return Set(names).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    private var paymentFields: some View {
+        VStack(spacing: 14) {
+            EditorChoices(options: EntryKind.allCases.map { ($0, $0.title) }, selection: $kind, theme: theme)
+                .onChange(of: kind) { _, _ in if existing == nil { category = "" } }
+            EditorPanel(theme: theme) {
+                Text("Amount (€)").font(.subheadline.weight(.medium)).foregroundStyle(theme.muted)
+                TextField("0.00", text: $amount)
+                    .font(.system(.largeTitle, design: .rounded, weight: .semibold)).monospacedDigit()
+                    .keyboardType(.decimalPad).accessibilityLabel("Amount in euros")
+                Divider()
+                TextField("Name", text: $name).textInputAutocapitalization(.words)
+                Divider()
+                Button { editingCategory = true } label: {
+                    HStack {
+                        Label(category.isEmpty ? "Choose a category" : category, systemImage: "tag")
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    }.frame(minHeight: 32)
+                }.buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var scheduleFields: some View {
+        VStack(spacing: 14) {
+            EditorChoices(options: SchedulePattern.Frequency.allCases.map { ($0, $0.title) },
+                          selection: $pattern.frequency, theme: theme)
+            EditorPanel(theme: theme) {
+                Toggle("Active", isOn: $pattern.active)
+                Divider()
+                Stepper("Repeat every \(pattern.every)", value: $pattern.every, in: 1...365)
+                scheduleDays
+            }
+            EditorPanel(theme: theme) {
+                Toggle("Set start date", isOn: $hasStart)
+                if hasStart { DatePicker("Starts", selection: $start, displayedComponents: .date).datePickerStyle(.compact) }
+                Divider()
+                Toggle("Set end date", isOn: $hasEnd)
+                if hasEnd { DatePicker("Ends", selection: $end, displayedComponents: .date).datePickerStyle(.compact) }
+            }
+        }
+    }
+
+    private func move(to next: Int) {
+        error = nil
+        withAnimation(.easeInOut(duration: 0.2)) { step = next }
+    }
+
+    private func advance() {
+        if step == 1 { save(); return }
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            error = "Enter a name."
+            return
+        }
+        do {
+            _ = try Money.positive(amount)
+            move(to: 1)
+        } catch { self.error = error.localizedDescription }
     }
 
     @ViewBuilder private var scheduleDays: some View {
@@ -105,12 +139,10 @@ struct RuleEditor: View {
                 Stepper("Second day: \(pattern.secondDay)", value: $pattern.secondDay, in: 1...31)
             }
             if pattern.frequency == .yearly {
-                Picker("Month", selection: Binding(get: { pattern.yearMonth ?? Calendar.current.component(.month, from: start) },
-                                                   set: { pattern.yearMonth = $0 })) {
-                    ForEach(1...12, id: \.self) { month in
-                        Text(Calendar.current.monthSymbols[month - 1]).tag(month)
-                    }
-                }
+                Text("Month").font(.subheadline.weight(.semibold))
+                EditorChoices(options: (1...12).map { ($0, Calendar.current.shortMonthSymbols[$0 - 1]) },
+                              selection: Binding(get: { pattern.yearMonth ?? Calendar.current.component(.month, from: start) },
+                                                 set: { pattern.yearMonth = $0 }), theme: theme)
             } else {
                 DisclosureGroup("Months") {
                     ForEach(1...12, id: \.self) { month in
@@ -146,7 +178,8 @@ struct RuleEditor: View {
             let rule = existing ?? RecurringRule(name: name, cents: cents, category: category, kind: kind, day: day)
             rule.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
             rule.cents = cents
-            rule.category = category.isEmpty ? "Uncategorized" : category
+            let categoryName = category.trimmingCharacters(in: .whitespacesAndNewlines)
+            rule.category = categoryName.isEmpty ? "Uncategorized" : categoryName
             rule.kindRaw = kind.rawValue
             rule.day = day
             rule.patternData = encoded

@@ -124,7 +124,8 @@ public enum CSVImport {
     /// Parses the original four positional fields and keeps the original row indexes for JSON overrides.
     public static func walletRows(_ text: String, allowClassified: Bool = false) throws -> WalletImport {
         let input = text.hasPrefix("\u{feff}") ? String(text.dropFirst()) : text
-        let header = input.prefix { !$0.isNewline }
+        let header = input.split(whereSeparator: \.isNewline)
+            .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
         if !allowClassified,
            header.range(of: #"^\s*"?Date"?[,;\t]"#, options: [.regularExpression, .caseInsensitive]) != nil,
            header.range(of: #"\b(Type|Category|Source|Notes|Transaction ID)\b"#, options: [.regularExpression, .caseInsensitive]) != nil {
@@ -516,5 +517,72 @@ public struct WorkspaceTotals {
             }
         }
         rows = output
+    }
+}
+
+enum CategoryCatalog {
+    struct Section: Identifiable {
+        let id: String
+        let name: String
+        let icon: String
+        let colorIndex: Int
+        var categories: [String]
+
+        init(_ id: String, _ name: String, _ icon: String, _ colorIndex: Int, _ categories: [String]) {
+            self.id = id
+            self.name = name
+            self.icon = icon
+            self.colorIndex = colorIndex
+            self.categories = categories
+        }
+    }
+
+    static func presets(for kind: EntryKind) -> [Section] {
+        switch kind {
+        case .expense:
+            return [
+                .init("home", "Home & bills", "house", 0,
+                      ["Rent", "Mortgage", "Real estate", "Utilities", "Electricity", "Water", "Home insurance", "Maintenance & repairs"]),
+                .init("food", "Food & dining", "cart", 1, ["Groceries", "Restaurants", "Takeout", "Coffee"]),
+                .init("transport", "Transport", "car", 2,
+                      ["Transport", "Public transport", "Fuel", "Car loan", "Car insurance", "Parking", "Taxi", "Vehicle maintenance"]),
+                .init("shopping", "Shopping & personal", "bag", 3, ["Shopping", "Clothing", "Personal care", "Gifts"]),
+                .init("extras", "Subscriptions & leisure", "sparkles.tv", 4,
+                      ["Subscriptions", "Phone & internet", "Entertainment & other", "Sports", "Hobbies"]),
+                .init("essentials", "Health & education", "cross.case", 6,
+                      ["Health", "Pharmacy", "Education", "Childcare", "Pets", "Taxes & fees"]),
+                .init("travel", "Travel", "airplane", 7, ["Travel", "Flights", "Accommodation"]),
+            ]
+        case .income:
+            return [
+                .init("work", "Work", "briefcase", 5, ["Salary", "Bonus", "Freelance", "Overtime"]),
+                .init("other-income", "Other income", "banknote", 1,
+                      ["Interest", "Dividends", "Rental income", "Benefits", "Gifts received", "Reimbursements", "Other income"]),
+            ]
+        case .savings:
+            return [.init("savings", "Savings", "banknote", 5, ["Savings", "Emergency fund", "Travel savings", "Home savings"])]
+        case .investment:
+            return [.init("investment", "Investments", "chart.line.uptrend.xyaxis", 4,
+                          ["Investment", "ETFs", "Stocks", "Bonds", "Retirement"])]
+        }
+    }
+
+    static func sections(for kind: EntryKind, groups: [WorkspaceGroup], current: String = "", additional: [String] = [], search: String = "") -> [Section] {
+        let custom = groups.filter { $0.kind == kind || (kind == .expense && $0.items != nil) }.map {
+            Section($0.id.uuidString, $0.name, "tag", $0.colorIndex, $0.categories)
+        }
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        var names = Set<String>()
+        return (custom + presets(for: kind) + [.init("current", "Other categories", "tag", 7, [current] + additional)]).compactMap { section in
+            var result = section
+            result.categories = section.categories.filter { name in
+                let key = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+                return !key.isEmpty &&
+                    (query.isEmpty || name.localizedStandardContains(query) || section.name.localizedStandardContains(query)) &&
+                    names.insert(key).inserted
+            }
+            return result.categories.isEmpty ? nil : result
+        }
     }
 }

@@ -4,11 +4,11 @@ import Charts
 import UniformTypeIdentifiers
 import WidgetKit
 
-private let palette: [Color] = [Color(hex: 0x997410), Color(hex: 0x189c90), Color(hex: 0x1767ac), Color(hex: 0xbf654e), Color(hex: 0x8970d9), Color(hex: 0x458f63), Color(hex: 0x9a628d), Color(hex: 0x687b91)]
+let palette: [Color] = [Color(hex: 0x997410), Color(hex: 0x189c90), Color(hex: 0x1767ac), Color(hex: 0xbf654e), Color(hex: 0x8970d9), Color(hex: 0x458f63), Color(hex: 0x9a628d), Color(hex: 0x687b91)]
 private extension Color {
     init(hex: UInt32) { self.init(red: Double((hex >> 16) & 255) / 255, green: Double((hex >> 8) & 255) / 255, blue: Double(hex & 255) / 255) }
 }
-private struct WorkspaceTheme {
+struct WorkspaceTheme {
     let background: Color
     let surface: Color
     let ink: Color
@@ -65,8 +65,11 @@ struct RootView: View {
     @State private var tracking = false
     @State private var yearMode = false
     @State private var adding = false
+    @State private var choosingDayEntry = false
+    @State private var queuedDayKind: EntryKind?
     @State private var importing = false
     @State private var showWallet = false
+    @State private var showPaymentSetup = false
     @State private var showBackups = false
     @State private var planningSection: PlanningSection?
     @State private var openBackupsWhenSettingsClose = false
@@ -79,6 +82,10 @@ struct RootView: View {
     @State private var editingRule: RecurringRule?
     @State private var showSettings = false
     @State private var showGroups = false
+    @State private var managerDraft: WorkspaceGroup?
+    @State private var groupKind = EntryKind.expense
+    @State private var groupSearch = ""
+    @State private var editingPeriod = false
     @State private var showFlow = false
     @State private var editingIncome = false
     @State private var incomeInput = ""
@@ -102,6 +109,14 @@ struct RootView: View {
     private var pending: [WorkspaceOccurrence] { occurrences(in: period) }
     private var totals: WorkspaceTotals { .init(entries: monthly.map(\.value), pending: pending, groups: prefs.groups, income: prefs.plannedIncome(key), key: key, allowance: prefs.allowance?.target(key)) }
     private var selected: Date { period.contains(selectedDay) ? selectedDay : period.start }
+    private var categoryHistory: [EntryKind: [String]] {
+        let ledger = Dictionary(grouping: entries, by: \.kindRaw)
+        let recurring = Dictionary(grouping: rules, by: \.kindRaw)
+        return Dictionary(uniqueKeysWithValues: EntryKind.allCases.map { kind in
+            let names = (ledger[kind.rawValue] ?? []).map(\.category) + (recurring[kind.rawValue] ?? []).map(\.category)
+            return (kind, Set(names).sorted { $0.localizedStandardCompare($1) == .orderedAscending })
+        })
+    }
     private func occurrences(in window: WorkspacePeriod) -> [WorkspaceOccurrence] {
         let cal = Calendar.current
         let ids = Set(entries.map(\.id))
@@ -143,16 +158,21 @@ struct RootView: View {
         }
         .background((tab == 2 ? theme.header : theme.background).ignoresSafeArea())
         .foregroundStyle(theme.ink).tint(theme.gold).preferredColorScheme(themeName == "Dark" ? .dark : .light)
-        .sheet(isPresented: $adding) { EntryEditor(date: entryDate, initialKind: entryKind) }
-        .sheet(item: $editEntry) { EntryEditor(date: $0.date, existing: $0) }
-        .sheet(isPresented: $addRule) { RuleEditor(initialKind: ruleKind) }
-        .sheet(item: $editingRule) { RuleEditor(existing: $0) }
+        .sheet(isPresented: $adding) { EntryEditor(date: entryDate, initialKind: entryKind, categoryHistory: categoryHistory) }
+        .sheet(isPresented: $choosingDayEntry, onDismiss: openDayEntry) { dayEntryChooser }
+        .sheet(item: $editEntry) { EntryEditor(date: $0.date, existing: $0, categoryHistory: categoryHistory) }
+        .sheet(isPresented: $addRule) { RuleEditor(initialKind: ruleKind, categoryHistory: categoryHistory) }
+        .sheet(item: $editingRule) { RuleEditor(existing: $0, categoryHistory: categoryHistory) }
         .sheet(isPresented: $showSettings, onDismiss: openSettingsDestination) { settings }
         .sheet(isPresented: $showWallet) { walletImports }
         .sheet(isPresented: $showBackups) {
             BackupView(startDay: $startDay, themeName: $themeName, preferencesData: $preferencesData)
         }
-        .sheet(isPresented: $showGroups) { groupsManager }
+        .sheet(isPresented: $showGroups) {
+            if let managerDraft { groupEditor(managerDraft, onClose: { self.managerDraft = nil }) }
+            else { groupsManager }
+        }
+        .sheet(isPresented: $editingPeriod) { periodEditor }
         .sheet(item: $planningSection) { PlanningView(section: $0) }
         .sheet(isPresented: $showFlow) { flowDetail }
         .sheet(item: $editGroup) { group in groupEditor(group) }
@@ -192,23 +212,42 @@ struct RootView: View {
     }
     private func roundButton(_ icon: String, action: @escaping () -> Void) -> some View { Button(action:action) { Image(systemName:icon).font(.system(size:19,weight:.medium)).frame(width:38,height:38).background(theme.surface.opacity(tab == 2 ? 0.15 : 1),in:RoundedRectangle(cornerRadius:13)) }.buttonStyle(.plain).accessibilityLabel(icon == "plus" ? "Add transaction" : "Settings") }
     private var budgetHeader: some View {
-        VStack(spacing:8) {
-            HStack { Spacer(); roundButton("gearshape") { showSettings = true } }
-            monthControl(light:true)
-            HStack(spacing:3) {
+        VStack(spacing: 12) {
+            HStack(spacing: 8) {
+                monthControl(light: true)
+                roundButton("gearshape") { showSettings = true }
+            }
+            HStack(spacing: 6) {
                 ForEach(0..<3) { index in
-                    Button { budgetView = index } label: { Label(["Calendar","Budget","Forecast"][index],systemImage:["calendar","creditcard","chart.line.uptrend.xyaxis"][index]).font(.system(size:13,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth:.infinity).padding(.vertical,11).foregroundStyle(budgetView == index ? theme.deep : Color.white.opacity(0.9)).background(budgetView == index ? Color(hex:0xf8faf5) : Color.clear,in:Capsule()) }.buttonStyle(.plain)
+                    let selected = budgetView == index
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { budgetView = index }
+                    } label: {
+                        Label(["Calendar", "Budget", "Forecast"][index],
+                              systemImage: ["calendar", "chart.pie", "chart.line.uptrend.xyaxis"][index])
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                            .frame(maxWidth: .infinity).frame(minHeight: 42)
+                            .foregroundStyle(selected ? theme.deep : Color.white)
+                            .background(selected ? Color(hex: 0xf8faf5) : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 12))
+                    }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
                 }
-            }.padding(4).background(.white.opacity(0.12),in:Capsule()).overlay(Capsule().strokeBorder(.white.opacity(0.2)))
-            Menu {
-                ForEach(1...31, id: \.self) { day in Button("Start on day \(day)") { startDay = day } }
-            } label: {
+            }
+            .padding(4).background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
+            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.2)) }
+            Button { editingPeriod = true } label: {
                 Label(periodRange.formatted(.interval.day().month(.abbreviated)), systemImage: "chevron.down")
-                    .font(.caption2.weight(.semibold)).padding(.horizontal, 13).padding(.vertical, 5)
+                    .font(.caption.weight(.semibold)).padding(.horizontal, 13)
+                    .frame(minHeight: 34)
                     .background(.white.opacity(0.13), in: Capsule())
             }
+            .buttonStyle(.plain)
             .accessibilityHint("Change the budget period start day")
-        }.foregroundStyle(.white).padding(.horizontal,16).padding(.bottom,13).background(LinearGradient(colors:[theme.header,theme.deep],startPoint:.top,endPoint:.bottom))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 13)
+        .background(LinearGradient(colors: [theme.header, theme.deep], startPoint: .topLeading, endPoint: .bottomTrailing))
     }
     private var periodRange: Range<Date> {
         let inclusiveEnd = period.calendar.date(byAdding: .day, value: -1, to: period.end) ?? period.end
@@ -217,14 +256,32 @@ struct RootView: View {
     private func monthControl(light: Bool = false) -> some View {
         HStack(spacing:3) {
             Button { shift(-1) } label: { Label(Calendar.current.date(byAdding:.month,value:-1,to:month)?.formatted(.dateTime.month(.abbreviated)) ?? "",systemImage:"chevron.left").font(.caption.weight(.semibold)).frame(maxWidth:.infinity) }.foregroundStyle(light ? .white.opacity(0.65) : theme.muted)
-            Text(month.formatted(.dateTime.month(.abbreviated).year())).font(.system(size:23,weight:.heavy)).minimumScaleFactor(0.65).lineLimit(1).frame(maxWidth:.infinity)
+            Text(month.formatted(.dateTime.month(.abbreviated).year())).font(.system(.title2, design: .rounded, weight: .bold)).minimumScaleFactor(0.65).lineLimit(1).frame(maxWidth:.infinity)
             Button { shift(1) } label: { HStack(spacing:4) { Text(Calendar.current.date(byAdding:.month,value:1,to:month)?.formatted(.dateTime.month(.abbreviated)) ?? ""); Image(systemName:"chevron.right") }.font(.caption.weight(.semibold)).frame(maxWidth:.infinity) }.foregroundStyle(light ? .white.opacity(0.65) : theme.muted)
         }.buttonStyle(.plain)
     }
     private var bottomNav: some View {
-        HStack(spacing:0) { ForEach(0..<4) { index in
-            Button { tab = index; selectedRing = nil } label: { VStack(spacing:5) { Image(systemName:["target","arrow.up.arrow.down","calendar","chart.bar.xaxis"][index]).font(.system(size:24,weight:tab == index ? .semibold : .regular)); Text(["Goals","Activity","Budget","Stats"][index]).font(.caption.weight(tab == index ? .bold : .medium)) }.foregroundStyle(tab == index ? theme.gold : theme.muted).frame(maxWidth:.infinity).frame(height:57) }.buttonStyle(.plain).accessibilityAddTraits(tab == index ? .isSelected : [])
-        } }.padding(.horizontal,10).padding(.top,7).background(theme.surface.ignoresSafeArea(edges:.bottom)).overlay(alignment:.top) { Rectangle().fill(theme.border).frame(height:1) }
+        HStack(spacing: 6) {
+            ForEach(0..<4) { index in
+                let selected = tab == index
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { tab = index; selectedRing = nil }
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: ["target", "arrow.up.arrow.down", "calendar", "chart.bar.xaxis"][index])
+                            .font(.system(size: 20, weight: selected ? .semibold : .regular))
+                            .frame(width: 52, height: 31)
+                            .background(selected ? theme.positive.opacity(0.16) : Color.clear, in: Capsule())
+                        Text(["Goals", "Activity", "Budget", "Stats"][index])
+                            .font(.caption.weight(selected ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.7)
+                    }.foregroundStyle(selected ? theme.positive : theme.muted)
+                        .frame(maxWidth: .infinity, minHeight: 54)
+                }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 11).padding(.vertical, 6)
+        .background(theme.surface.ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) { Rectangle().fill(theme.border).frame(height: 1) }
     }
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View { VStack(alignment:.leading,spacing:12,content:content).padding(14).frame(maxWidth:.infinity,alignment:.leading).background(theme.surface,in:RoundedRectangle(cornerRadius:20)).overlay(RoundedRectangle(cornerRadius:20).strokeBorder(theme.border,lineWidth:1)) }
     private func heading(_ name: String, _ amount: Int64? = nil) -> some View { HStack { Text(name).font(.system(size:17,weight:.bold)); Spacer(); if let amount { Text(Money.format(amount)).font(.system(size:18,weight:.heavy)).lineLimit(1).minimumScaleFactor(0.6) } }.padding(.horizontal,10) }
@@ -376,7 +433,7 @@ struct RootView: View {
     }
     private var calendarView: some View {
         VStack(alignment:.leading,spacing:14) {
-            Picker("Calendar view",selection:$yearMode) { Text("Month").tag(false); Text("Year").tag(true) }.pickerStyle(.segmented)
+            EditorChoices(options: [(false, "Month"), (true, "Year")], selection: $yearMode, theme: theme)
             if yearMode { yearView } else {
                 card {
                     HStack(spacing:5) { metric("Cash today",totals.net,theme.positive); metric("Upcoming",totals.upcoming,theme.negative); metric("Upcoming income",totals.upcomingIncome,theme.positive) }
@@ -387,12 +444,66 @@ struct RootView: View {
                     }
                     Text("Recorded amounts and scheduled items • select a day").font(.caption2).foregroundStyle(theme.muted)
                 }
-                card { HStack { Text(selected.formatted(.dateTime.day().month(.wide).year())).font(.headline); Spacer(); Button { openAdd(selected) } label: { Image(systemName:"plus.circle.fill").font(.title3) } }; HStack { Button("+ Expense") { openAdd(selected) }; Spacer(); Button("+ Income") { openAdd(selected,kind:.income) } }.font(.caption.weight(.semibold)); ForEach(monthly.filter { Calendar.current.isDate($0.date,inSameDayAs:selected) }) { entry in Button { editEntry = entry } label: { EntryRow(entry:entry) }.buttonStyle(.plain) }; ForEach(pending.filter { Calendar.current.isDate($0.date,inSameDayAs:selected) }) { occurrenceRow($0) }; if monthly.allSatisfy({ !Calendar.current.isDate($0.date,inSameDayAs:selected) }) && pending.allSatisfy({ !Calendar.current.isDate($0.date,inSameDayAs:selected) }) { Text("Nothing scheduled or recorded.").font(.subheadline).foregroundStyle(theme.muted) } }
+                calendarDay
                 calendarSchedules
                 upcomingCard
             }
         }
     }
+    private var calendarDay: some View {
+        let recorded = monthly.filter { Calendar.current.isDate($0.date, inSameDayAs: selected) }
+        let scheduled = pending.filter { Calendar.current.isDate($0.date, inSameDayAs: selected) }
+        return card {
+            HStack {
+                Text(selected.formatted(.dateTime.weekday(.abbreviated).day().month(.wide)))
+                    .font(.headline)
+                Spacer()
+                if !recorded.isEmpty || !scheduled.isEmpty {
+                    Text(Money.format(dayNet(selected))).font(.subheadline.weight(.semibold))
+                }
+            }
+            Button { choosingDayEntry = true } label: {
+                Label("Add a transaction", systemImage: "plus")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(13)
+                    .background(theme.background, in: RoundedRectangle(cornerRadius: 12))
+            }.buttonStyle(.plain)
+            ForEach(recorded) { entry in
+                Button { editEntry = entry } label: { EntryRow(entry: entry) }.buttonStyle(.plain)
+            }
+            ForEach(scheduled) { occurrenceRow($0) }
+        }
+    }
+
+    private var dayEntryChooser: some View {
+        EditorPage(title: "Add to \(selected.formatted(.dateTime.day().month(.abbreviated)))", theme: theme,
+                   close: { choosingDayEntry = false }, actionTitle: "Cancel", action: { choosingDayEntry = false }) {
+            EditorPanel(theme: theme) {
+                ForEach(EntryKind.allCases) { kind in
+                    Button {
+                        queuedDayKind = kind
+                        choosingDayEntry = false
+                    } label: {
+                        HStack {
+                            Label(kind.title, systemImage: kind == .expense ? "arrow.up.right" :
+                                    kind == .income ? "arrow.down.left" :
+                                    kind == .savings ? "banknote" : "chart.line.uptrend.xyaxis")
+                                .font(.headline)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption)
+                        }.frame(minHeight: 44)
+                    }.buttonStyle(.plain)
+                }
+            }
+        }.presentationDetents([.medium, .large])
+    }
+
+    private func openDayEntry() {
+        guard let kind = queuedDayKind else { return }
+        queuedDayKind = nil
+        openAdd(selected, kind: kind)
+    }
+
     private var calendarSchedules: some View {
         card {
             recurringRuleSection(.expense, title: "Recurring expenses", addTitle: "Add recurring expense",
@@ -656,10 +767,65 @@ struct RootView: View {
             }.background(theme.background).navigationTitle(row.name).navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement:.cancellationAction) { Button("Done") { detailGroup = nil } }; ToolbarItem(placement:.primaryAction) { Button("Edit") { detailGroup = nil; DispatchQueue.main.asyncAfter(deadline:.now()+0.4) { editGroup = group } } } }
         }
     }
-    private var groupsManager: some View { NavigationStack { List { ForEach(prefs.groups) { group in Button(group.name) { showGroups = false; DispatchQueue.main.asyncAfter(deadline:.now()+0.4) { editGroup = group } } }; Button("+ Add group") { showGroups = false; DispatchQueue.main.asyncAfter(deadline:.now()+0.4) { editGroup = WorkspaceGroup(name:"",kind:.expense,categories:[],colorIndex:prefs.groups.count) } } }.navigationTitle("My groups").toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { showGroups = false } } } } }
-    private func groupEditor(_ group: WorkspaceGroup) -> some View {
+    private var periodEditor: some View {
+        EditorPage(title: "Budget period", theme: theme, close: { editingPeriod = false },
+                   actionTitle: "Done", action: { editingPeriod = false }) {
+            EditorPanel(theme: theme) {
+                Text("Start day of each month").font(.headline)
+                EditorChoices(options: (1...31).map { ($0, String($0)) }, selection: $startDay, theme: theme)
+                Text("Uses the last day in shorter months.").font(.footnote).foregroundStyle(theme.muted)
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private var groupsManager: some View {
+        let query = groupSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let groups = prefs.groups.filter { group in
+            group.kind == groupKind && (query.isEmpty || group.name.localizedStandardContains(query) ||
+                group.categories.contains { $0.localizedStandardContains(query) })
+        }
+        return EditorPage(title: "My groups", theme: theme, close: { showGroups = false },
+                          actionTitle: "Add group", action: {
+            managerDraft = WorkspaceGroup(name: "", kind: groupKind, categories: [], colorIndex: prefs.groups.count)
+        }) {
+            EditorChoices(options: [(.expense, "Spending"), (.savings, "Savings"), (.investment, "Investing")],
+                          selection: $groupKind, theme: theme)
+            EditorPanel(theme: theme) {
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(theme.muted)
+                    TextField("Find a group or category", text: $groupSearch)
+                }
+            }
+            if groups.isEmpty {
+                Text(query.isEmpty ? "No groups yet" : "No matching groups")
+                    .font(.subheadline).foregroundStyle(theme.muted).padding(.horizontal, 4)
+            }
+            ForEach(groups) { group in
+                Button { managerDraft = group } label: {
+                    EditorPanel(theme: theme) {
+                        HStack(spacing: 12) {
+                            let color = palette[abs(group.colorIndex % palette.count)]
+                            Image(systemName: GroupEditor.icons[group.icon ?? "grid"] ?? "tag")
+                                .foregroundStyle(color).frame(width: 38, height: 38)
+                                .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: 11))
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(group.name).font(.headline)
+                                Text("\(group.categories.count) categories").font(.caption).foregroundStyle(theme.muted)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                        }
+                    }
+                }.buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func groupEditor(_ group: WorkspaceGroup, onClose: (() -> Void)? = nil) -> some View {
+        let close = onClose ?? { editGroup = nil }
         let allCategories = entries.map(\.category) + rules.map(\.category) + prefs.groups.flatMap(\.categories)
-        return GroupEditor(group: group, key: key, available: Array(Set(allCategories)).sorted(), onSave: { draft in
+        return GroupEditor(group: group, key: key, theme: theme, isExisting: prefs.groups.contains { $0.id == group.id }, close: close, available: Array(Set(allCategories)).sorted(), onSave: { draft in
             var preferences = prefs
             var updated = draft
             for index in preferences.groups.indices where preferences.groups[index].id != draft.id {
@@ -682,12 +848,12 @@ struct RootView: View {
             if let index = preferences.groups.firstIndex(where: { $0.id == updated.id }) { preferences.groups[index] = updated }
             else { preferences.groups.append(updated) }
             persist(preferences)
-            editGroup = nil
+            close()
         }, onDelete: {
             var preferences = prefs
             preferences.groups.removeAll { $0.id == group.id }
             persist(preferences)
-            editGroup = nil
+            close()
         })
     }
     private var flowDetail: some View { NavigationStack { ScrollView { VStack(spacing:16) { Picker("Mode",selection:$tracking) { Text("Budget").tag(false);Text("Tracking").tag(true) }.pickerStyle(.segmented); WorkspaceFlow(parts:flowParts,source:tracking ? "Expected income" : "Planned income",income:tracking ? totals.expectedIncome : totals.plannedIncome,theme:theme).frame(minHeight:340); Text(tracking ? "Recorded spending and contributions only. Upcoming payments are excluded." : "Planned groups, savings and unallocated funds.").font(.caption).foregroundStyle(theme.muted) }.padding() }.background(theme.background).navigationTitle("Money flow").toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { showFlow = false } } } } }
@@ -742,81 +908,94 @@ struct RootView: View {
     }
 
     private var walletImports: some View {
-        NavigationStack {
-            Form {
-                Section("Automatic recording") {
-                    NavigationLink {
-                        paymentSetup
-                    } label: {
-                        Label("Set up Apple Pay automation", systemImage: "bolt.circle")
-                    }
+        EditorPage(title: "Apple Pay & imports", theme: theme, close: { showWallet = false },
+                   actionTitle: bookmark.isEmpty ? "Choose Budget.csv" : "Review linked CSV",
+                   action: startWalletImport) {
+            EditorPanel(theme: theme) {
+                Label("Wallet CSV", systemImage: "doc.text").font(.headline)
+                Text("Import the Budget.csv file your Wallet Shortcut appends to.")
+                    .font(.subheadline).foregroundStyle(theme.muted)
+                if !bookmark.isEmpty {
+                    HStack {
+                        Button("Choose another file") { importing = true }
+                        Spacer()
+                        Button("Unlink", role: .destructive) { bookmark = Data() }
+                    }.font(.subheadline.weight(.semibold))
                 }
-                Section("Import Apple Pay CSV") {
-                    Picker("Amount sign", selection: Binding(get: { purchaseSign }, set: changePurchaseSign)) {
-                        Text("Purchases positive").tag(1)
-                        Text("Purchases negative").tag(-1)
-                    }
-                    Button("Choose Apple Pay CSV") { importing = true }
-                    if !bookmark.isEmpty {
-                        Button("Review linked CSV", action: reviewLinkedCSV)
-                        Button("Unlink CSV", role: .destructive) { bookmark = Data() }
-                    }
+                Text("Purchase sign").font(.subheadline.weight(.medium))
+                EditorChoices(options: [(1, "Positive"), (-1, "Negative")],
+                              selection: Binding(get: { purchaseSign }, set: changePurchaseSign), theme: theme)
+                DisclosureGroup("Paste CSV") {
                     TextEditor(text: $pastedCSV)
                         .font(.system(.footnote, design: .monospaced))
-                        .frame(minHeight: 110)
-                        .accessibilityLabel("Paste CSV text")
+                        .frame(minHeight: 100).accessibilityLabel("Paste CSV text")
                     Button("Review pasted CSV") { pickedBookmark = nil; reviewCSV(pastedCSV) }
                         .disabled(pastedCSV.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }.font(.subheadline.weight(.medium))
+            }
+            Button { showPaymentSetup = true } label: {
+                EditorPanel(theme: theme) {
+                    HStack {
+                        Label("Record directly with Shortcuts", systemImage: "bolt.circle").font(.headline)
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    }
                 }
-                Section {
-                    Text("Choose the same cumulative Budget.csv each time. Edited and excluded payments stay as they are.")
-                        .font(.footnote)
+            }.buttonStyle(.plain)
+        }
+        .sheet(isPresented: $showPaymentSetup) {
+            NavigationStack {
+                paymentSetup.toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { showPaymentSetup = false } }
                 }
             }
-            .navigationTitle("Apple Pay & imports")
-            .onAppear {
-                if let backup = try? BudgetStore.currentBackup(context), !(backup.csv ?? "").isEmpty {
-                    purchaseSign = backup.purchaseSign
-                }
+        }
+        .onAppear {
+            if let backup = try? BudgetStore.currentBackup(context), !(backup.csv ?? "").isEmpty {
+                purchaseSign = backup.purchaseSign
             }
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showWallet = false } } }
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .plainText, .data]) { result in
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .plainText, .data]) { result in
+            do {
+                let url = try result.get()
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                let file = try CSVImport.decode(Data(contentsOf: url))
+                pickedBookmark = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+                reviewCSV(file)
+            } catch {
+                importMessage = error.localizedDescription
+            }
+        }
+        .confirmationDialog("Import Apple Pay payments", isPresented: $reviewingCSV, titleVisibility: .visible) {
+            Button("Merge into ledger") {
+                guard let preview = csvPreview else { return }
+                defer { csvPreview = nil; pickedBookmark = nil }
                 do {
-                    let url = try result.get()
-                    let access = url.startAccessingSecurityScopedResource()
-                    defer { if access { url.stopAccessingSecurityScopedResource() } }
-                    let file = try CSVImport.decode(Data(contentsOf: url))
-                    pickedBookmark = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
-                    reviewCSV(file)
+                    let summary = try BudgetStore.importCSV(preview, purchaseSign: purchaseSign, into: context)
+                    if let pickedBookmark { bookmark = pickedBookmark }
+                    importMessage = summary.message
+                    pastedCSV = ""
                 } catch {
                     importMessage = error.localizedDescription
                 }
             }
-            .confirmationDialog("Import Apple Pay payments", isPresented: $reviewingCSV, titleVisibility: .visible) {
-                Button("Merge into ledger") {
-                    guard let preview = csvPreview else { return }
-                    defer { csvPreview = nil; pickedBookmark = nil }
-                    do {
-                        let summary = try BudgetStore.importCSV(preview, purchaseSign: purchaseSign, into: context)
-                        if let pickedBookmark { bookmark = pickedBookmark }
-                        importMessage = summary.message
-                        pastedCSV = ""
-                    } catch {
-                        importMessage = error.localizedDescription
-                    }
-                }
-                Button("Cancel", role: .cancel) { csvPreview = nil; pickedBookmark = nil }
-            } message: {
-                if let preview = csvPreview {
-                    Text("\(preview.rows.count) valid · \(preview.skipped) skipped · \(preview.repaired) repaired. Matching payments will be retained.")
-                }
-            }
-            .alert("Apple Pay import", isPresented: Binding(get: { importMessage != nil }, set: { if !$0 { importMessage = nil } })) {
-                Button("OK", role: .cancel) { importMessage = nil }
-            } message: {
-                Text(importMessage ?? "")
+            Button("Cancel", role: .cancel) { csvPreview = nil; pickedBookmark = nil }
+        } message: {
+            if let preview = csvPreview {
+                Text("\(preview.rows.count) valid · \(preview.skipped) skipped · \(preview.repaired) repaired. Matching payments will be retained.")
             }
         }
+        .alert("Apple Pay import", isPresented: Binding(get: { importMessage != nil }, set: { if !$0 { importMessage = nil } })) {
+            Button("OK", role: .cancel) { importMessage = nil }
+        } message: {
+            Text(importMessage ?? "")
+        }
+    }
+
+    private func startWalletImport() {
+        if bookmark.isEmpty { importing = true }
+        else { reviewLinkedCSV() }
     }
 
     private var paymentSetup: some View {
@@ -882,88 +1061,121 @@ struct RootView: View {
     private func save() { do { try context.save(); WidgetCenter.shared.reloadAllTimelines() } catch { context.rollback(); message = error.localizedDescription } }
 }
 private struct GroupEditor: View {
-    @Environment(\.dismiss) private var dismiss
     @State var group: WorkspaceGroup
     let key: String
+    let theme: WorkspaceTheme
+    let isExisting: Bool
+    let close: () -> Void
     let available: [String]
     let onSave: (WorkspaceGroup) -> Void
     let onDelete: () -> Void
     @State private var target = ""
     @State private var itemAmounts: [String: String] = [:]
-    @State private var newCategory = ""
+    @State private var categoryToAdd = ""
+    @State private var addingCategory = false
     @State private var error: String?
     @State private var confirmingDeletion = false
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Group") {
-                    TextField("Name", text: $group.name)
-                    Picker("Purpose", selection: $group.kind) {
-                        ForEach([EntryKind.expense, .savings, .investment]) { Text($0.title).tag($0) }
-                    }
-                    Picker("Color", selection: $group.colorIndex) {
-                        ForEach(palette.indices, id: \.self) { index in
-                            HStack { Circle().fill(palette[index]).frame(width: 16, height: 16); Text("Color \(index + 1)") }
-                                .tag(index)
-                        }
-                    }
-                    Picker("Icon", selection: Binding(get: { group.icon ?? "grid" }, set: { group.icon = $0 })) {
-                        ForEach(Self.icons.keys.sorted(), id: \.self) { key in
-                            Label(key.capitalized, systemImage: Self.icons[key] ?? "square.grid.2x2").tag(key)
-                        }
-                    }
-                    if group.items == nil { TextField("Monthly target (EUR)", text: $target).keyboardType(.decimalPad) }
+        EditorPage(title: isExisting ? "Edit group" : "New group", theme: theme, close: close,
+                   actionTitle: "Save group", action: save) {
+            EditorChoices(options: [(.expense, "Spending"), (.savings, "Savings"), (.investment, "Investing")],
+                          selection: $group.kind, theme: theme)
+            EditorPanel(theme: theme) {
+                TextField("Group name", text: $group.name).textInputAutocapitalization(.words)
+                if group.items == nil {
+                    Divider()
+                    TextField("Monthly target (€)", text: $target).keyboardType(.decimalPad)
                 }
-                if let items = group.items, !items.isEmpty {
-                    Section("Item targets") {
-                        ForEach(items) { item in
-                            TextField(item.name, text: Binding(get: { itemAmounts[item.id] ?? "" }, set: { itemAmounts[item.id] = $0 }))
-                                .keyboardType(.decimalPad)
-                        }
+            }
+            appearance
+            if let items = group.items, !items.isEmpty {
+                EditorPanel(theme: theme) {
+                    Text("Item targets (€)").font(.headline)
+                    ForEach(items) { item in
+                        TextField(item.name, text: Binding(get: { itemAmounts[item.id] ?? "" },
+                                                           set: { itemAmounts[item.id] = $0 }))
+                            .keyboardType(.decimalPad).accessibilityLabel(item.name)
                     }
                 }
-                Section("Categories") {
-                    ForEach(Array(Set(available + group.categories)).sorted(), id: \.self) { category in
-                        Toggle(category, isOn: Binding(get: { group.categories.contains(category) },
-                                                       set: { setMembership(category, enabled: $0) }))
-                    }
+            }
+            EditorPanel(theme: theme) {
+                Text("Categories").font(.headline)
+                ForEach(group.categories, id: \.self) { category in
                     HStack {
-                        TextField("New category", text: $newCategory)
-                        Button("Add") {
-                            let category = newCategory.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if !category.isEmpty { setMembership(category, enabled: true) }
-                            newCategory = ""
-                        }
-                    }
+                        Text(category)
+                        Spacer()
+                        Button("Remove \(category)", systemImage: "minus.circle") {
+                            setMembership(category, enabled: false)
+                        }.labelStyle(.iconOnly)
+                    }.frame(minHeight: 32)
                 }
-                if let error { Text(error).foregroundStyle(.red) }
-                Button("Delete group", role: .destructive) { confirmingDeletion = true }
+                Button("Add a category", systemImage: "plus") {
+                    categoryToAdd = ""
+                    addingCategory = true
+                }.font(.subheadline.weight(.semibold))
             }
-            .navigationTitle("Group settings")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", action: save)
-                        .disabled(group.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if let error { Text(error).font(.subheadline).foregroundStyle(theme.negative) }
+            if isExisting { Button("Delete group", role: .destructive) { confirmingDeletion = true } }
+        }
+        .onAppear {
+            target = text(group.target(key))
+            group.colorIndex = abs(group.colorIndex % palette.count)
+            for item in group.items ?? [] { itemAmounts[item.id] = text(item.target(key)) }
+        }
+        .sheet(isPresented: $addingCategory) {
+            EditorPage(title: "Add a category", theme: theme, close: { addingCategory = false },
+                       actionTitle: "Add category", action: {
+                if !categoryToAdd.isEmpty { setMembership(categoryToAdd, enabled: true) }
+                addingCategory = false
+            }) {
+                CategoryGrid(kind: group.kind, selection: $categoryToAdd, theme: theme, additionalNames: available)
+            }
+        }
+        .confirmationDialog("Delete this group?", isPresented: $confirmingDeletion, titleVisibility: .visible) {
+            Button("Delete group", role: .destructive, action: onDelete)
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private var appearance: some View {
+        EditorPanel(theme: theme) {
+            Text("Color and icon").font(.headline)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 39))]) {
+                ForEach(palette.indices, id: \.self) { index in
+                    Button { group.colorIndex = index } label: {
+                        Circle().fill(palette[index]).frame(width: 29, height: 29)
+                            .overlay {
+                                if group.colorIndex == index {
+                                    Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(.white)
+                                }
+                            }.frame(width: 40, height: 44)
+                    }.buttonStyle(.plain).accessibilityLabel(Self.colorNames[index])
+                        .accessibilityAddTraits(group.colorIndex == index ? .isSelected : [])
                 }
             }
-            .onAppear {
-                target = text(group.target(key))
-                group.colorIndex = abs(group.colorIndex % palette.count)
-                for item in group.items ?? [] { itemAmounts[item.id] = text(item.target(key)) }
-            }
-            .confirmationDialog("Delete this group?", isPresented: $confirmingDeletion, titleVisibility: .visible) {
-                Button("Delete group", role: .destructive, action: onDelete)
-                Button("Cancel", role: .cancel) {}
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 42))]) {
+                ForEach(Self.icons.keys.sorted(), id: \.self) { key in
+                    let selected = (group.icon ?? "grid") == key
+                    Button { group.icon = key } label: {
+                        Image(systemName: Self.icons[key] ?? "tag")
+                            .frame(width: 42, height: 44)
+                            .background(selected ? theme.gold.opacity(0.22) : theme.background,
+                                        in: RoundedRectangle(cornerRadius: 12))
+                    }.buttonStyle(.plain).accessibilityLabel(key.capitalized)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                }
             }
         }
     }
 
+    private static let colorNames = ["Ochre", "Teal", "Blue", "Terracotta", "Violet", "Green", "Plum", "Slate"]
+
     static let icons = [
         "grid": "square.grid.2x2", "home": "house", "cart": "cart", "car": "car", "food": "fork.knife",
         "wallet": "wallet.bifold", "save": "banknote", "heart": "heart", "gift": "gift",
-        "travel": "airplane", "health": "cross.case", "work": "briefcase"
+        "travel": "airplane", "health": "cross.case", "work": "briefcase",
+        "repeat": "repeat", "tag": "tag"
     ]
 
     private func text(_ cents: Int64) -> String {
@@ -971,7 +1183,7 @@ private struct GroupEditor: View {
     }
 
     private func setMembership(_ category: String, enabled: Bool) {
-        if enabled, !group.categories.contains(category) {
+        if enabled, !group.categories.contains(where: { $0.caseInsensitiveCompare(category) == .orderedSame }) {
             group.categories.append(category)
             if group.items != nil {
                 group.items?.append(.init(id: "c:native-" + category, name: category, category: category, base: 0, targets: [:]))
@@ -983,6 +1195,9 @@ private struct GroupEditor: View {
     }
 
     private func save() {
+        let name = group.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { error = "Enter a group name."; return }
+        group.name = name
         do {
             if var items = group.items {
                 for index in items.indices {

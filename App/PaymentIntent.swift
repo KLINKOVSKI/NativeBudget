@@ -26,7 +26,8 @@ struct RecordPaymentIntent: AppIntent {
         guard currency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "EUR" else {
             throw BudgetError.unsupportedCurrency
         }
-        let cents = try Money.positive(amount)
+        let cents = try CSVImport.importedCents(amount)
+        guard cents > 0 else { throw BudgetError.invalidAmount }
         let container = try BudgetStore.container(); let context = ModelContext(container)
         let externalID = transactionID?.trimmingCharacters(in: .whitespacesAndNewlines)
         let id = externalID.flatMap { $0.isEmpty ? nil : "shortcut:\($0)" } ?? UUID().uuidString
