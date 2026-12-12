@@ -32,6 +32,55 @@ struct WorkspaceTheme {
         return .init(background:c[0],surface:c[1],ink:c[2],muted:c[3],border:c[4],header:c[5],deep:c[6],gold:c[7],positive:c[8],negative:c[9])
     }
 }
+enum BudgetRevealStyle { case ring, horizontal }
+
+private struct ChartSweep: Shape {
+    var progress: CGFloat
+    let style: BudgetRevealStyle
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        if progress >= 1 { return Path(rect) }
+        if style == .horizontal {
+            return Path(CGRect(x: rect.minX, y: rect.minY, width: rect.width * progress, height: rect.height))
+        }
+        var path = Path()
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        path.move(to: center)
+        path.addArc(center: center, radius: hypot(rect.width, rect.height),
+                    startAngle: .degrees(-90), endAngle: .degrees(Double(progress) * 360 - 90), clockwise: false)
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct ChartEntrance: ViewModifier {
+    let style: BudgetRevealStyle
+    let trigger: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var progress: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content.mask(ChartSweep(progress: reduceMotion ? 1 : progress, style: style))
+            .task(id: trigger) {
+                guard !reduceMotion else { progress = 1; return }
+                withTransaction(Transaction(animation: nil)) { progress = 0 }
+                try? await Task.sleep(for: .milliseconds(35))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.52)) { progress = 1 }
+            }
+    }
+}
+
+extension View {
+    func budgetReveal(_ style: BudgetRevealStyle, trigger: String) -> some View {
+        modifier(ChartEntrance(style: style, trigger: trigger))
+    }
+}
+
 private struct RingPart: Identifiable {
     let id: String
     let name: String
@@ -43,6 +92,70 @@ private struct ForecastPoint: Identifiable {
     let value: Int64
     var id: Date { date }
 }
+/// Keep the axis domain fixed as the columns grow, including for negative net flows.
+private struct BudgetBars: View {
+    let points: [ForecastPoint]
+    let title: String
+    let unit: Calendar.Component
+    let theme: WorkspaceTheme
+    let income: Bool
+    var forecast = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var ready = false
+    @State private var selection: Date?
+
+    private var selected: ForecastPoint? {
+        guard let selection else { return nil }
+        return points.first { Calendar.current.isDate($0.date, equalTo: selection, toGranularity: unit) }
+    }
+
+    private func tint(_ point: ForecastPoint) -> Color {
+        if forecast { return point.value < 0 ? theme.negative : theme.positive }
+        return income ? theme.positive : theme.negative
+    }
+
+    var body: some View {
+        let values = points.map { Double($0.value) / 100 }
+        let lower = min(0, values.min() ?? 0)
+        let upper = max(lower == 0 ? 1 : 0, values.max() ?? 0)
+        let activeDay = selected?.date
+        VStack(alignment: .leading, spacing: 6) {
+            Chart {
+                if forecast && points.contains(where: { Calendar.current.isDateInToday($0.date) }) {
+                    RuleMark(x: .value("Today", Calendar.current.startOfDay(for: Date())))
+                        .foregroundStyle(theme.gold).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        .annotation(position: .top) { Text("Today").font(.caption2).foregroundStyle(theme.gold) }
+                }
+                ForEach(points) { point in
+                    BarMark(x: .value("Date", point.date, unit: unit),
+                            y: .value(title, ready || reduceMotion ? Double(point.value) / 100 : 0))
+                        .cornerRadius(4)
+                        .foregroundStyle(tint(point).gradient)
+                        .opacity(activeDay != nil && activeDay != point.date ? 0.3 :
+                                 (forecast && point.date > Date() ? 0.65 : 1))
+                }
+            }
+            .chartYScale(domain: lower...upper)
+            .chartXSelection(value: $selection)
+            .frame(height: forecast ? 184 : 148)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.5), value: ready)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: values)
+            .task {
+                guard !ready else { return }
+                try? await Task.sleep(for: .milliseconds(50))
+                if !Task.isCancelled { ready = true }
+            }
+            if let selected {
+                LabeledContent(selected.date.formatted(.dateTime.month(.abbreviated).day().year()),
+                               value: Money.format(selected.value))
+                    .font(.caption.bold()).monospacedDigit()
+            } else {
+                Text("Slide across the bars for details").font(.caption).foregroundStyle(theme.muted)
+            }
+        }
+    }
+}
+
 private struct CalendarDayActivity {
     var recorded: [StoredEntry] = []
     var scheduled: [WorkspaceOccurrence] = []
@@ -57,6 +170,43 @@ private struct CalendarDayActivity {
 }
 
 struct RootView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var tabIndicator
+    @Namespace private var pageIndicator
+    @Namespace private var ringIndicator
+    @State private var tabForward = true
+    @State private var pageForward = true
+    @State private var monthForward = true
+
+    private var motion: Animation? { reduceMotion ? nil : .snappy(duration: 0.32) }
+
+    private func slide(_ forward: Bool) -> AnyTransition {
+        reduceMotion ? .identity : .push(from: forward ? .trailing : .leading)
+    }
+
+    private func selectBudgetPage(_ index: Int) {
+        guard index != budgetView, (0...2).contains(index) else { return }
+        pageForward = index > budgetView
+        withAnimation(motion) { budgetView = index }
+    }
+
+    private func selectTab(_ index: Int) {
+        guard tab != index else { return }
+        tabForward = index > tab
+        withAnimation(motion) {
+            tab = index
+            selectedRing = nil
+            ringAngle = nil
+        }
+    }
+
+    private func swipe(_ action: @escaping (Int) -> Void) -> some Gesture {
+        DragGesture(minimumDistance: 28).onEnded { gesture in
+            let d = gesture.translation
+            guard abs(d.width) > 48, abs(d.width) > 1.5 * abs(d.height) else { return }
+            action(d.width < 0 ? 1 : -1)
+        }
+    }
     @Environment(\.modelContext) private var context
     @Query(sort: \StoredEntry.date, order: .reverse) private var entries: [StoredEntry]
     @Query(sort: \RecurringRule.name) private var rules: [RecurringRule]
@@ -118,7 +268,6 @@ struct RootView: View {
     @State private var activityCategory = ""
     @State private var activityType = ""
     @State private var ringAngle: Double?
-    @State private var forecastSelection: Date?
     @State private var selectedRing: String?
     private var theme: WorkspaceTheme { .named(themeName) }
     private var key: String { MonthlyPlan.key(month) }
@@ -153,18 +302,18 @@ struct RootView: View {
     }
     private func persist(_ value: WorkspacePreferences) { do { preferencesData = try JSONEncoder().encode(value) } catch { message = error.localizedDescription } }
     private func selectPeriod(_ date: Date) {
+        monthForward = date > month
         month = date
         selectedDay = defaultDate
         selectedRing = nil
         ringAngle = nil
-        forecastSelection = nil
         activityCategory = ""
     }
     private func shift(_ amount: Int, by unit: Calendar.Component = .month) {
         let calendar = Calendar.current
         guard let first = calendar.dateInterval(of: .month, for: month)?.start,
               let date = calendar.date(byAdding: unit, value: amount, to: first) else { return }
-        selectPeriod(date)
+        withAnimation(motion) { selectPeriod(date) }
     }
     private func showToday() {
         let today = Date()
@@ -183,20 +332,9 @@ struct RootView: View {
     var body: some View {
         VStack(spacing: 0) {
             if tab == 2 { budgetHeader } else { plainHeader }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    switch tab {
-                    case 0: goals
-                    case 1: activity
-                    case 3: stats
-                    default:
-                        switch budgetView { case 0: calendarView; case 2: forecast; default: budget }
-                    }
-                }.padding(.horizontal, 15).padding(.bottom, 24).padding(.top, tab == 2 ? 0 : 10)
-                    .frame(maxWidth: 760).frame(maxWidth: .infinity)
-            }.background(alignment: .top) {
-                if tab == 2 { VStack(spacing:0) { theme.deep.frame(height: 18); theme.background } } else { theme.background }
-            }
+            ZStack(alignment: .top) {
+                workspacePage.id(tab).transition(slide(tabForward))
+            }.clipped()
             bottomNav
         }
         .background((tab == 2 ? theme.header : theme.background).ignoresSafeArea())
@@ -246,6 +384,31 @@ struct RootView: View {
         .sensoryFeedback(.selection, trigger: budgetView) { _, _ in haptics }
         .sensoryFeedback(.selection, trigger: tracking) { _, _ in haptics }
     }
+    private var workspacePage: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                if tab == 2 { budgetControls.padding(.bottom, 10).background(theme.deep) }
+                ZStack(alignment: .top) {
+                    LazyVStack(alignment: .leading, spacing: 16) {
+                        switch tab {
+                        case 0: goals
+                        case 1: activity
+                        case 3: stats
+                        default:
+                            switch budgetView { case 0: calendarView; case 2: forecast; default: budget }
+                        }
+                    }.padding(.horizontal, 15).padding(.bottom, 24).padding(.top, tab == 2 ? 0 : 10)
+                        .frame(maxWidth: 760).frame(maxWidth: .infinity)
+                        .id(tab == 2 ? budgetView : -1)
+                        .transition(slide(pageForward))
+                }
+                .background(alignment: .top) {
+                    if tab == 2 { theme.deep.frame(height: 16) }
+                }
+            }
+        }.background(theme.background)
+    }
+
     private var plainHeader: some View {
         HStack {
             VStack(alignment:.leading,spacing:4) { Text(["SAVING FOR THE FUTURE","YOUR LEDGER","MONTHLY OVERVIEW","SPENDING PATTERNS"][tab]).font(.caption2.weight(.semibold)).tracking(1).foregroundStyle(theme.muted); Text(["Goals","Activity","Budget","Stats"][tab]).font(.system(size:28,weight:.heavy)) }
@@ -261,11 +424,21 @@ struct RootView: View {
                 if budgetView == 0 && yearMode { yearControl } else { monthControl(light: true) }
                 roundButton("gearshape") { showSettings = true }
             }
+        }
+        .contentShape(Rectangle())
+        .simultaneousGesture(swipe { shift($0, by: budgetView == 0 && yearMode ? .year : .month) })
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .background(theme.header)
+    }
+
+    private var budgetControls: some View {
+        VStack(spacing: 8) {
             HStack(spacing: 6) {
                 ForEach(0..<3) { index in
                     let selected = budgetView == index
                     Button {
-                        withAnimation(.easeInOut(duration: 0.2)) { budgetView = index }
+                        selectBudgetPage(index)
                     } label: {
                         Label(["Calendar", "Budget", "Forecast"][index],
                               systemImage: ["calendar", "chart.pie", "chart.line.uptrend.xyaxis"][index])
@@ -273,9 +446,11 @@ struct RootView: View {
                             .lineLimit(1).minimumScaleFactor(0.7)
                             .frame(maxWidth: .infinity).frame(minHeight: 42)
                             .foregroundStyle(selected ? theme.deep : Color.white)
-                            .background(selected ? Color(hex: 0xf8faf5) : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 12))
-                    }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                            .contentShape(Rectangle())
+                            .background {
+                                SlidingHighlight(active: selected, namespace: pageIndicator, color: Color(hex: 0xf8faf5))
+                            }
+                    }.buttonStyle(BudgetPressStyle()).accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
             .padding(4).background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
@@ -292,7 +467,9 @@ struct RootView: View {
             }
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 13)
+        .padding(.horizontal, 16).padding(.top, 4)
+        .contentShape(Rectangle())
+        .simultaneousGesture(swipe { selectBudgetPage(budgetView + $0) })
         .background(LinearGradient(colors: [theme.header, theme.deep], startPoint: .topLeading, endPoint: .bottomTrailing))
     }
     private var yearControl: some View {
@@ -312,7 +489,12 @@ struct RootView: View {
     private func monthControl(light: Bool = false) -> some View {
         HStack(spacing:3) {
             Button { shift(-1) } label: { Label(Calendar.current.date(byAdding:.month,value:-1,to:month)?.formatted(.dateTime.month(.abbreviated)) ?? "",systemImage:"chevron.left").font(.caption.weight(.semibold)).frame(maxWidth:.infinity) }.foregroundStyle(light ? .white.opacity(0.65) : theme.muted)
-            Text(month.formatted(.dateTime.month(.abbreviated).year())).font(.system(.title2, design: .rounded, weight: .bold)).minimumScaleFactor(0.65).lineLimit(1).frame(maxWidth:.infinity)
+            ZStack {
+                Text(month.formatted(.dateTime.month(.abbreviated).year()))
+                    .font(.system(.title2, design: .rounded, weight: .bold))
+                    .minimumScaleFactor(0.65).lineLimit(1)
+                    .id(key).transition(slide(monthForward))
+            }.frame(maxWidth: .infinity).clipped()
             Button { shift(1) } label: { HStack(spacing:4) { Text(Calendar.current.date(byAdding:.month,value:1,to:month)?.formatted(.dateTime.month(.abbreviated)) ?? ""); Image(systemName:"chevron.right") }.font(.caption.weight(.semibold)).frame(maxWidth:.infinity) }.foregroundStyle(light ? .white.opacity(0.65) : theme.muted)
         }.buttonStyle(.plain)
     }
@@ -321,18 +503,19 @@ struct RootView: View {
             ForEach(0..<4) { index in
                 let selected = tab == index
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { tab = index; selectedRing = nil }
+                    selectTab(index)
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: ["target", "arrow.up.arrow.down", "calendar", "chart.bar.xaxis"][index])
                             .font(.system(size: 20, weight: selected ? .semibold : .regular))
                             .frame(width: 52, height: 31)
-                            .background(selected ? theme.positive.opacity(0.16) : Color.clear, in: Capsule())
+                            .background { SlidingHighlight(active: selected, namespace: tabIndicator, color: theme.positive.opacity(0.16)) }
+                            .scaleEffect(selected && !reduceMotion ? 1.08 : 1)
                         Text(["Goals", "Activity", "Budget", "Stats"][index])
                             .font(.caption.weight(selected ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.7)
                     }.foregroundStyle(selected ? theme.positive : theme.muted)
                         .frame(maxWidth: .infinity, minHeight: 54)
-                }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                }.buttonStyle(BudgetPressStyle()).accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
         .padding(.horizontal, 11).padding(.vertical, 6)
@@ -341,7 +524,7 @@ struct RootView: View {
     }
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View { VStack(alignment:.leading,spacing:12,content:content).padding(14).frame(maxWidth:.infinity,alignment:.leading).background(theme.surface,in:RoundedRectangle(cornerRadius:20)).overlay(RoundedRectangle(cornerRadius:20).strokeBorder(theme.border,lineWidth:1)) }
     private func heading(_ name: String, _ amount: Int64? = nil) -> some View { HStack { Text(name).font(.system(size:17,weight:.bold)); Spacer(); if let amount { Text(Money.format(amount)).font(.system(size:18,weight:.heavy)).lineLimit(1).minimumScaleFactor(0.6) } }.padding(.horizontal,10) }
-    private func metric(_ name: String, _ value: Int64, _ color: Color) -> some View { VStack(alignment:.leading,spacing:5) { Text(name).font(.caption2.weight(.medium)).foregroundStyle(theme.muted).lineLimit(1).minimumScaleFactor(0.7); Text(Money.format(value)).font(.system(size:17,weight:.heavy)).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.5) }.padding(9).frame(maxWidth:.infinity,alignment:.leading).background(theme.background,in:RoundedRectangle(cornerRadius:12)) }
+    private func metric(_ name: String, _ value: Int64, _ color: Color) -> some View { VStack(alignment:.leading,spacing:5) { Text(name).font(.caption2.weight(.medium)).foregroundStyle(theme.muted).lineLimit(1).minimumScaleFactor(0.7); Text(Money.format(value)).monospacedDigit().contentTransition(.numericText(value: Double(value))).animation(motion, value: value).font(.system(size:17,weight:.heavy)).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.5) }.padding(9).frame(maxWidth:.infinity,alignment:.leading).background(theme.background,in:RoundedRectangle(cornerRadius:12)) }
     private var ringParts: [RingPart] {
         let t = totals
         if tracking { return [.init(id:"expenses",name:"Expenses",value:t.actualExpenses,color:theme.negative),.init(id:"upcoming",name:"Upcoming",value:t.scheduledExpenses,color:Color(hex:0xd7a1a0)),.init(id:"remaining",name:"Remaining",value:t.spendingLeft,color:Color(hex:0xbfb59a))].filter { $0.value > 0 } }
@@ -355,13 +538,71 @@ struct RootView: View {
         if left > 0 { parts.append(.init(id:"free",name:"Not yet spent",value:left,color:Color(hex:0x8dc49a))) }
         return parts
     }
+    private var ringControl: some View {
+        HStack(spacing: 2) {
+            ForEach([false, true], id: \.self) { mode in
+                Button {
+                    withAnimation(motion) {
+                        tracking = mode
+                        selectedRing = nil
+                        ringAngle = nil
+                    }
+                } label: {
+                    Label(mode ? "Tracking" : "Budget", systemImage: mode ? "chart.bar" : "chart.pie")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(tracking == mode ? theme.gold : theme.muted)
+                        .frame(maxWidth: .infinity, minHeight: 42).contentShape(Rectangle())
+                        .background {
+                            SlidingHighlight(active: tracking == mode, namespace: ringIndicator, color: theme.surface)
+                        }
+                }.buttonStyle(BudgetPressStyle()).accessibilityAddTraits(tracking == mode ? .isSelected : [])
+            }
+        }.padding(3).background(theme.background, in: Capsule())
+            .frame(maxWidth: 310).frame(maxWidth: .infinity)
+    }
+
+    // Keep the icon on the sector bisector. Crowded categories remain available in the chip row.
+    private func ringIcons(_ parts: [RingPart], total: Int64) -> some View {
+        var seen: [CGPoint] = []
+        var positions: [String: CGPoint] = [:]
+        var sum = 0.0
+        for part in parts {
+            let fraction = Double(part.value) / Double(total)
+            let angle = (sum + fraction / 2) * 2 * Double.pi
+            sum += fraction
+            let point = CGPoint(x: sin(angle) * 109, y: -cos(angle) * 109)
+            if seen.allSatisfy({ hypot($0.x - point.x, $0.y - point.y) > 40 }) {
+                positions[part.id] = point
+                seen.append(point)
+            }
+        }
+        return ZStack {
+            ForEach(parts) { part in
+                if let point = positions[part.id] {
+                    Button {
+                        withAnimation(motion) { selectedRing = selectedRing == part.id ? nil : part.id }
+                    } label: {
+                        Image(systemName: categoryIcon(part.name, kind: part.id == "free" || part.id == "savings" ? .savings : .expense))
+                            .font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                            .frame(width: 32, height: 32).background(part.color, in: Circle())
+                            .overlay(Circle().stroke(theme.surface, lineWidth: 2))
+                            .scaleEffect(selectedRing == part.id && !reduceMotion ? 1.12 : 1)
+                            .frame(width: 40, height: 40).contentShape(Circle())
+                    }.buttonStyle(BudgetPressStyle())
+                        .accessibilityLabel(part.name).accessibilityValue(Money.format(part.value))
+                        .offset(x: point.x, y: point.y)
+                }
+            }
+        }
+    }
+
     private var ring: some View {
         let parts = ringParts
         let total = max(1,parts.reduce(Int64(0)) { $0 + $1.value })
         let summary = totals
         let center = tracking ? summary.spendingLeft : totals.plannedSavings + totals.unallocated
         return card {
-            HStack { Spacer(); HStack(spacing:3) { ForEach([false,true],id:\.self) { mode in Button { tracking = mode; selectedRing = nil; ringAngle = nil } label: { Label(mode ? "Tracking" : "Budget",systemImage:mode ? "chart.bar" : "chart.pie").font(.caption.weight(.semibold)).padding(.horizontal,13).padding(.vertical,8).foregroundStyle(tracking == mode ? theme.gold : theme.muted).background(tracking == mode ? theme.surface : Color.clear,in:RoundedRectangle(cornerRadius:9)) }.buttonStyle(.plain) } }.padding(3).background(theme.background,in:RoundedRectangle(cornerRadius:12)); Spacer() }
+            ringControl
             let income = tracking ? summary.spendingLimit : summary.plannedIncome
             let percent = !tracking && income > 0 ? (Double(center) / Double(income)).formatted(.percent.precision(.fractionLength(0))) : "—"
             ZStack {
@@ -370,13 +611,16 @@ struct RootView: View {
                 } else {
                     Chart(parts) { part in
                         SectorMark(angle: .value(part.name, part.value),
-                                   innerRadius: .ratio(0.72), angularInset: 0.9)
+                                   innerRadius: .ratio(0.72), outerRadius: .ratio(selectedRing == part.id ? 1 : 0.94), angularInset: 1.1)
+                            .cornerRadius(3)
                             .foregroundStyle(part.color)
                             .opacity(selectedRing == nil || selectedRing == part.id ? 1 : 0.65)
                     }
                     .chartLegend(.hidden)
                     .chartAngleSelection(value: $ringAngle)
-                    .frame(width: 176, height: 176)
+                    .frame(width: 190, height: 190)
+                    .budgetReveal(.ring, trigger: key + String(tracking))
+                    .animation(motion, value: selectedRing)
                     .onChange(of: ringAngle) { _, angle in
                         guard let angle else { return }
                         var end = 0.0
@@ -386,6 +630,7 @@ struct RootView: View {
                         }?.id
                     }
                 }
+                if !tracking { ringIcons(parts, total: total) }
                 VStack(spacing: 3) {
                     Text(tracking ? Money.format(center) : percent)
                         .font(.system(size: tracking ? 24 : 32, weight: .heavy)).monospacedDigit()
@@ -396,13 +641,14 @@ struct RootView: View {
                         .font(.caption2.weight(.semibold)).foregroundStyle(theme.muted)
                 }.allowsHitTesting(false)
             }
-            .frame(maxWidth: .infinity).frame(height: 200)
-            .animation(.easeInOut(duration: 0.22), value: tracking)
+            .frame(maxWidth: .infinity).frame(height: tracking ? 212 : 258)
+            .animation(motion, value: tracking)
+            .animation(motion, value: center)
             if !tracking && !parts.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
                         ForEach(parts) { part in
-                            Button { selectedRing = selectedRing == part.id ? nil : part.id } label: {
+                            Button { withAnimation(motion) { selectedRing = selectedRing == part.id ? nil : part.id } } label: {
                                 Label(part.name, systemImage: categoryIcon(part.name, kind: part.id == "free" || part.id == "savings" ? .savings : .expense))
                                     .font(.caption.bold()).padding(.horizontal, 12).frame(minHeight: 44)
                                     .background(part.color.opacity(selectedRing == part.id ? 0.3 : 0.12), in: Capsule())
@@ -434,7 +680,7 @@ struct RootView: View {
                     .font(.caption).foregroundStyle(theme.muted)
             }
             HStack(spacing:7) { if tracking { metric("Expenses",totals.actualExpenses,theme.negative); metric("Upcoming",totals.scheduledExpenses,theme.negative); metric("Remaining",totals.spendingLeft,totals.spendingLeft < 0 ? theme.negative : theme.positive) } else { metric("Expenses",totals.plannedExpenses,theme.negative); metric("Savings & free",center,theme.positive) } }
-            GeometryReader { proxy in HStack(spacing:0) { ForEach(parts) { p in Rectangle().fill(p.color).frame(width:proxy.size.width*CGFloat(p.value)/CGFloat(total)) } }.frame(maxWidth:.infinity,alignment:.leading).background(theme.border).clipShape(Capsule()) }.frame(height:17)
+            GeometryReader { proxy in HStack(spacing:0) { ForEach(parts) { p in Rectangle().fill(p.color).frame(width:proxy.size.width*CGFloat(p.value)/CGFloat(total)) } }.frame(maxWidth:.infinity,alignment:.leading).background(theme.border).clipShape(Capsule()) }.frame(height:17).animation(motion, value: parts.map(\.value))
             if !tracking && totals.unallocated < 0 { Text("Overallocated by \(Money.format(-totals.unallocated))").font(.caption).foregroundStyle(theme.negative) }
         }
     }
@@ -460,7 +706,7 @@ struct RootView: View {
                 VStack(alignment: .leading, spacing: 7) {
                     Text(row.name).font(.subheadline.weight(.semibold))
                     ProgressView(value: denominator > 0 ? min(1, max(0, Double(amount) / Double(denominator))) : 0)
-                        .tint(color)
+                        .tint(color).animation(motion, value: amount)
                 }
                 Spacer(minLength: 4)
                 VStack(alignment: .trailing, spacing: 4) {
@@ -557,16 +803,10 @@ struct RootView: View {
             }
             if yearMode { yearView } else {
                 let activity = calendarActivity
-                let summary = totals
-                card {
-                    HStack(spacing: 5) {
-                        metric("Recorded net", summary.net, summary.net < 0 ? theme.negative : theme.positive)
-                        metric("Upcoming out", summary.upcoming, theme.negative)
-                        metric("Income due", summary.upcomingIncome, theme.positive)
-                    }
-                }
                 calendarGrid(activity)
+                    .id(key).transition(slide(monthForward))
                 calendarDay(activity[period.calendar.startOfDay(for: selected)] ?? .init())
+                    .id(selected).transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 10)))
                 calendarSchedules
                 upcomingCard
             }
@@ -763,7 +1003,7 @@ struct RootView: View {
         let active = calendar.isDate(day, inSameDayAs: selected)
         let today = calendar.isDateInToday(day)
         let net = activity.recordedNet + activity.scheduledNet
-        return Button { selectedDay = day } label: {
+        return Button { withAnimation(motion) { selectedDay = day } } label: {
             VStack(spacing: 2) {
                 Text(day.formatted(.dateTime.day())).font(.caption.weight(today ? .heavy : .semibold))
                     .foregroundStyle(today ? theme.gold : theme.ink)
@@ -783,7 +1023,14 @@ struct RootView: View {
                 }
             }
             .frame(maxWidth: .infinity).frame(minHeight: 54)
-            .background(active ? theme.gold.opacity(0.18) : theme.background, in: RoundedRectangle(cornerRadius: 8))
+            .background {
+                if active && !reduceMotion {
+                    RoundedRectangle(cornerRadius: 8).fill(theme.gold.opacity(0.2))
+                        .transition(.scale(scale: 0.8).combined(with: .opacity))
+                } else {
+                    RoundedRectangle(cornerRadius: 8).fill(active ? theme.gold.opacity(0.2) : theme.background)
+                }
+            }
             .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(active ? theme.gold : .clear) }
         }
         .buttonStyle(.plain)
@@ -851,23 +1098,8 @@ struct RootView: View {
                     Label("Negative net on \(low.date.formatted(.dateTime.day().month())) · \(Money.format(low.value))", systemImage: "exclamationmark.triangle")
                         .font(.subheadline.bold()).foregroundStyle(theme.negative)
                 }
-                Chart {
-                    if period.contains(Date()) {
-                        RuleMark(x: .value("Today", Calendar.current.startOfDay(for: Date())))
-                            .foregroundStyle(theme.gold).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    }
-                    ForEach(points) { point in
-                        BarMark(x: .value("Date", point.date, unit: .day), y: .value("Net cash flow", Double(point.value) / 100))
-                            .cornerRadius(2)
-                            .foregroundStyle((point.value < 0 ? theme.negative : theme.positive).opacity(point.date > Date() ? 0.6 : 1))
-                    }
-                }
-                .chartXSelection(value: $forecastSelection)
-                .frame(height: 180)
-                if let date = forecastSelection, let point = points.first(where: { Calendar.current.isDate($0.date, inSameDayAs: date) }) {
-                    LabeledContent(point.date.formatted(.dateTime.day().month(.abbreviated)), value: Money.format(point.value))
-                        .font(.caption)
-                }
+                BudgetBars(points: points, title: "Net cash flow", unit: .day, theme: theme,
+                           income: false, forecast: true)
                 Text("Monthly net cash flow from zero. Recorded and unconfirmed scheduled payments are included once.")
                     .font(.caption).foregroundStyle(theme.muted)
             }
@@ -993,6 +1225,7 @@ struct RootView: View {
                         SectorMark(angle: .value(statsIncome ? "Income" : "Expenses", item.cents), innerRadius: .ratio(0.68), angularInset: 1)
                             .foregroundStyle(palette[index % palette.count])
                     }.frame(height: 180)
+                        .budgetReveal(.ring, trigger: key + String(statsIncome))
                     ForEach(categories) { item in LabeledContent(item.name, value: Money.format(item.cents)) }
                 }
             }
@@ -1007,7 +1240,7 @@ struct RootView: View {
             card {
                 Button("Trips") { planningSection = .trips }
                 Button("Money flow") { showFlow = true }
-                Button("Cash forecast") { tab = 2; budgetView = 2 }
+                Button("Cash forecast") { budgetView = 2; selectTab(2) }
             }
         }
     }
@@ -1025,10 +1258,8 @@ struct RootView: View {
         }
         return card {
             Text(statsIncome ? "Weekly income" : "Weekly spending").font(.headline)
-            Chart(points) { point in
-                BarMark(x: .value("Week", point.date, unit: .day), y: .value(statsIncome ? "Income" : "Expenses", Double(point.value) / 100))
-                    .foregroundStyle(statsIncome ? theme.positive : theme.negative)
-            }.frame(height: 140)
+            BudgetBars(points: points, title: statsIncome ? "Income" : "Expenses", unit: .weekOfYear,
+                       theme: theme, income: statsIncome)
         }
     }
     private var historyCard: some View {
@@ -1038,7 +1269,11 @@ struct RootView: View {
             let cents = entries.filter { window.contains($0.date) && $0.kindRaw == (statsIncome ? "income" : "expense") }.reduce(Int64(0)) { $0+$1.cents }
             return ForecastPoint(date:window.start,value:cents)
         }
-        return card { Text(statsIncome ? "Monthly income history" : "Monthly spending history").font(.headline); Chart(points) { point in BarMark(x:.value("Month",point.date,unit:.month),y:.value(statsIncome ? "Income" : "Expenses",Double(point.value)/100)).foregroundStyle(statsIncome ? theme.positive : theme.negative).cornerRadius(3) }.frame(height:160) }
+        return card {
+            Text(statsIncome ? "Monthly income history" : "Monthly spending history").font(.headline)
+            BudgetBars(points: points, title: statsIncome ? "Income" : "Expenses", unit: .month,
+                       theme: theme, income: statsIncome)
+        }
     }
     private func categoryAmount(_ category: String, entries: [StoredEntry]) -> Int64 {
         entries.reduce(Int64(0)) { total, item in
@@ -1557,7 +1792,7 @@ private struct WorkspaceFlow: View {
     let theme: WorkspaceTheme
     var body: some View {
         if parts.isEmpty { Text("Set your income and group budgets to see your money flow.").font(.caption).foregroundStyle(theme.muted).frame(maxWidth:.infinity,minHeight:100) }
-        else { HStack(spacing:4) { VStack(alignment:.leading,spacing:4) { Text(source).font(.caption2.weight(.semibold)); Text(Money.format(income)).font(.caption2.weight(.bold)); if parts.reduce(Int64(0),{$0+$1.value}) > income { Text("Funding gap").font(.caption2).foregroundStyle(theme.negative); Text(Money.format(parts.reduce(Int64(0),{$0+$1.value})-income)).font(.caption2.weight(.bold)).foregroundStyle(theme.negative) } }.frame(width:70,alignment:.leading); Canvas { ctx,size in let total = max(Int64(1),parts.reduce(0){$0+$1.value}); let h = max(1,size.height-8); let rowHeight = size.height/CGFloat(parts.count); var offset:CGFloat = 4; for (index,part) in parts.enumerated() { let width = h*CGFloat(part.value)/CGFloat(total); let endY = rowHeight*(CGFloat(index)+0.5); let endWidth = min(width,rowHeight*0.7); var path=Path(); path.move(to:CGPoint(x:0,y:offset)); path.addCurve(to:CGPoint(x:size.width,y:endY-endWidth/2),control1:CGPoint(x:size.width*0.48,y:offset),control2:CGPoint(x:size.width*0.52,y:endY-endWidth/2)); path.addLine(to:CGPoint(x:size.width,y:endY+endWidth/2)); path.addCurve(to:CGPoint(x:0,y:offset+width),control1:CGPoint(x:size.width*0.52,y:endY+endWidth/2),control2:CGPoint(x:size.width*0.48,y:offset+width)); path.closeSubpath(); ctx.fill(path,with:.color(part.color.opacity(0.55))); offset += width } }; VStack(spacing:0) { ForEach(parts) { part in VStack(alignment:.leading,spacing:2) { Text(part.name).font(.caption2).lineLimit(2); Text(Money.format(part.value)).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.5) }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading) } }.frame(width:100) } }
+        else { HStack(spacing:4) { VStack(alignment:.leading,spacing:4) { Text(source).font(.caption2.weight(.semibold)); Text(Money.format(income)).font(.caption2.weight(.bold)); if parts.reduce(Int64(0),{$0+$1.value}) > income { Text("Funding gap").font(.caption2).foregroundStyle(theme.negative); Text(Money.format(parts.reduce(Int64(0),{$0+$1.value})-income)).font(.caption2.weight(.bold)).foregroundStyle(theme.negative) } }.frame(width:70,alignment:.leading); Canvas { ctx,size in let total = max(Int64(1),parts.reduce(0){$0+$1.value}); let h = max(1,size.height-8); let rowHeight = size.height/CGFloat(parts.count); var offset:CGFloat = 4; for (index,part) in parts.enumerated() { let width = h*CGFloat(part.value)/CGFloat(total); let endY = rowHeight*(CGFloat(index)+0.5); let endWidth = min(width,rowHeight*0.7); var path=Path(); path.move(to:CGPoint(x:0,y:offset)); path.addCurve(to:CGPoint(x:size.width,y:endY-endWidth/2),control1:CGPoint(x:size.width*0.48,y:offset),control2:CGPoint(x:size.width*0.52,y:endY-endWidth/2)); path.addLine(to:CGPoint(x:size.width,y:endY+endWidth/2)); path.addCurve(to:CGPoint(x:0,y:offset+width),control1:CGPoint(x:size.width*0.52,y:endY+endWidth/2),control2:CGPoint(x:size.width*0.48,y:offset+width)); path.closeSubpath(); ctx.fill(path,with:.color(part.color.opacity(0.55))); offset += width } }.budgetReveal(.horizontal, trigger: source); VStack(spacing:0) { ForEach(parts) { part in VStack(alignment:.leading,spacing:2) { Text(part.name).font(.caption2).lineLimit(2); Text(Money.format(part.value)).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.5) }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading) } }.frame(width:100) } }
     }
 }
 struct EntryRow: View {

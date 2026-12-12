@@ -69,6 +69,9 @@ struct PlanningView: View {
     @State private var contribution = "0"
     @State private var rate = "4"
     @State private var years = 20
+    @State private var selectedYear: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("workspaceTheme") private var projectionTheme = "Cream"
 
     private struct Draft: Identifiable {
         let id = UUID()
@@ -162,6 +165,31 @@ struct PlanningView: View {
 
     private func euro(_ value: Double) -> String { value.formatted(.currency(code: "EUR")) }
 
+    private func projectionChart(_ values: [Double]) -> some View {
+        let color = WorkspaceTheme.named(projectionTheme).positive
+        return Chart {
+            ForEach(Array(values.enumerated()), id: \.offset) { index, value in
+                AreaMark(x: .value("Year", index), y: .value("Value", value))
+                    .interpolationMethod(.monotone)
+                    .foregroundStyle(LinearGradient(colors: [color.opacity(0.3), color.opacity(0.02)],
+                                                     startPoint: .top, endPoint: .bottom))
+                    .accessibilityHidden(true)
+                LineMark(x: .value("Year", index), y: .value("Value", value))
+                    .interpolationMethod(.monotone).foregroundStyle(color)
+                    .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round))
+            }
+            if let selectedYear, values.indices.contains(selectedYear) {
+                RuleMark(x: .value("Year", selectedYear)).foregroundStyle(color.opacity(0.4))
+                PointMark(x: .value("Year", selectedYear), y: .value("Value", values[selectedYear]))
+                    .foregroundStyle(color).symbolSize(65)
+            }
+        }
+        .chartXSelection(value: $selectedYear)
+        .chartPlotStyle { plot in plot.budgetReveal(.horizontal, trigger: String(years)) }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.4), value: values)
+        .frame(height: 190)
+    }
+
     private var projection: some View {
         let start = CSVImport.walletAmount(initial) ?? 0
         let monthly = max(0, CSVImport.walletAmount(contribution) ?? 0)
@@ -172,14 +200,21 @@ struct PlanningView: View {
         return Form {
             Picker("Horizon", selection: $years) {
                 ForEach([10, 20, 30], id: \.self) { Text("\($0) years").tag($0) }
-            }.pickerStyle(.segmented)
+            }.pickerStyle(.segmented).onChange(of: years) { _, _ in selectedYear = nil }
             Section("Projection") {
                 LabeledContent("Value", value: euro(total))
+                    .font(.headline).monospacedDigit()
+                    .contentTransition(.numericText(value: total))
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: total)
                 LabeledContent("Capital", value: euro(capital))
                 LabeledContent("Growth", value: euro(total - capital))
-                Chart(Array(values.enumerated()), id: \.offset) { index, value in
-                    LineMark(x: .value("Year", index), y: .value("Value", value))
-                }.frame(height: 170)
+                projectionChart(values)
+                if let selectedYear, values.indices.contains(selectedYear) {
+                    LabeledContent("Year \(selectedYear)", value: euro(values[selectedYear]))
+                        .font(.subheadline.bold()).monospacedDigit()
+                } else {
+                    Text("Slide along the curve to inspect a year.").font(.caption).foregroundStyle(.secondary)
+                }
             }
             Section("Assumptions") {
                 TextField("Starting capital (€)", text: $initial).keyboardType(.numbersAndPunctuation)

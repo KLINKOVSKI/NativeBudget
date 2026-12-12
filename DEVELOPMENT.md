@@ -35,7 +35,7 @@ Observed in Kakeibo on the emulator with a test ledger. These are reference beha
 | --- | --- | --- |
 | Wallet CSV | Files and paste review, localized dates and amounts, row repair and skip counts, cumulative deduplication, signed refunds, exclusions, reset, sign setting | Test on iPhone with the actual cumulative file and preserve user edits through upgrade. Old absolute-value rows are not silently rewritten on reimport. |
 | Backup and CSV export | Version-3 envelope and state-only input, embedded CSV, overrides and splits, native ledger export, schema-compatible planning and recurrence fields | Verify Files import/export and SwiftData migration on device. Test mixed pre-existing native/PWA data beyond synthetic fixtures. |
-| Budget and Tracking | Custom period chooser, refreshed header and tab bar, salary schedule, allowance, group targets and icons, searchable group manager with a visual group editor, settlement and ring breakdown. | Complete allocation editor, compact scrolling header and metric drilldowns shown in the recordings. |
+| Budget and Tracking | Custom period chooser, refreshed header and tab bar, salary schedule, allowance, group targets and icons, searchable group manager with a visual group editor, settlement and ring breakdown. | Verify compact header, allocation editor and group drilldowns on device. |
 | Calendar and Forecast | Month/year navigation, Today, recorded and scheduled markers and legend, selected-day totals, cumulative net and date selection. | Large text can truncate the header and controls. Verify on device. |
 | Recurrence | Two-step editor with recent merchant and category suggestions. Calendar supports all four types, occurrence details, editing, pause and recording. | Dedicated transfer schedules and on-device verification. |
 | Activity | Single-screen entry, optional details, four Kakeibo category shortcuts, repeat from History, merchant suggestions and bulk categorization within the selected period. Search, filters, merchant rules, split editing, reset and exclusion. | Trip linking during entry, split-aware filters and on-device testing of the new editor and review sheet. |
@@ -58,7 +58,15 @@ Observed in Kakeibo on the emulator with a test ledger. These are reference beha
 - Calendar shows scheduled income, outflows and combined day net. Add a schedule directly from a day or group. The editor previews the next due date within a year and uses a day grid. Forecast marks today and warns about negative period net from zero.
 - Remaining work includes testing Dynamic Type, navigation, calendar selection, group defaults and schedule confirmation on an iPhone. Account-backed Wealth, transfers and goal integration remain outside this revision. No SwiftData model, backup format, Wallet Shortcut or semicolon CSV changes.
 
+## Motion and chart interactions
+
+- The month stays visible while the Calendar, Budget and Forecast selector scrolls with the page. Swipe horizontally on the month to change periods or on the selector to change pages. Tab and schedule steps slide. The active controls use a moving highlight.
+- Budget and Stats rings sweep in. Budget group icons are placed around the ring with overlapping icons omitted and all groups retained in the chip row. Forecast and Stats bars animate on entry. Drag across the bars or projection curve to read individual values.
+- Reduce Motion skips custom sliding, scaling and chart entrances. On iPhone verify direction changes, scrolling and chart selection, larger text, and returning from sheets with Reduce Motion both on and off. No amount, recurrence or persistence changes in this UI pass.
+
 ## Verification
+
+- [Interactive charts and navigation build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49017854552) passed core tests, Xcode compilation and unsigned IPA packaging. Verified the artifact checksum and both app and widget binaries. The motion and layout still need iPhone testing.
 
 - [December 12 spending and setup build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49016830461) passed the Foundation tests and Xcode 27.1 unsigned app and widget build. The verified ZIP contained the IPA with both executables. New checks cover the spending limit, scheduled settlement, income independence, refunds, split categories and first-use suggestions. Sideloading and iPhone interaction tests remain pending.
 
