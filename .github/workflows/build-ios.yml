@@ -2,6 +2,8 @@ name: Build iOS app
 
 on:
   workflow_dispatch:
+  push:
+    branches: [codex/verify-calendar-recurring]
 
 permissions:
   contents: read

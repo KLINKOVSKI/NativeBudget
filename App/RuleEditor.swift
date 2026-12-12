@@ -21,7 +21,7 @@ struct RuleEditor: View {
     let existing: RecurringRule?
     let categoryHistory: [EntryKind: [String]]
 
-    init(initialKind: EntryKind = .expense, existing: RecurringRule? = nil,
+    init(initialKind: EntryKind = .expense, initialDate: Date = Date(), existing: RecurringRule? = nil,
          categoryHistory: [EntryKind: [String]] = [:]) {
         self.existing = existing
         self.categoryHistory = categoryHistory
@@ -30,10 +30,11 @@ struct RuleEditor: View {
         _amount = State(initialValue: existing.map { NSDecimalNumber(decimal: Decimal($0.cents) / 100).stringValue } ?? "")
         _category = State(initialValue: existing?.category ?? "")
         _kind = State(initialValue: existing.flatMap { EntryKind(rawValue: $0.kindRaw) } ?? initialKind)
-        _day = State(initialValue: min(31, max(1, existing?.day ?? 1)))
+        _day = State(initialValue: min(31, max(1, existing?.day ?? Calendar.current.component(.day, from: initialDate))))
         _pattern = State(initialValue: previous)
-        _start = State(initialValue: previous.start.flatMap { CSVImport.walletDate($0) } ?? Date())
-        _end = State(initialValue: previous.end.flatMap { CSVImport.walletDate($0) } ?? Date())
+        let initialStart = previous.start.flatMap { CSVImport.walletDate($0) } ?? initialDate
+        _start = State(initialValue: initialStart)
+        _end = State(initialValue: previous.end.flatMap { CSVImport.walletDate($0) } ?? initialStart)
         _hasStart = State(initialValue: existing == nil || previous.start != nil)
         _hasEnd = State(initialValue: previous.end != nil)
     }
@@ -86,7 +87,7 @@ struct RuleEditor: View {
             EditorPanel(theme: theme) {
                 Toggle("Active", isOn: $pattern.active)
                 Divider()
-                Stepper("Repeat every \(pattern.every)", value: $pattern.every, in: 1...365)
+                Stepper(repeatInterval, value: $pattern.every, in: 1...365)
                 scheduleDays
             }
             EditorPanel(theme: theme) {
@@ -97,6 +98,22 @@ struct RuleEditor: View {
                 if hasEnd { DatePicker("Ends", selection: $end, displayedComponents: .date).datePickerStyle(.compact) }
             }
         }
+    }
+
+    private var repeatInterval: String {
+        let unit: String
+        switch pattern.frequency {
+        case .daily: unit = pattern.every == 1 ? "day" : "days"
+        case .weekly: unit = pattern.every == 1 ? "week" : "weeks"
+        case .monthly, .twiceMonthly: unit = pattern.every == 1 ? "month" : "months"
+        case .yearly: unit = pattern.every == 1 ? "year" : "years"
+        }
+        return pattern.every == 1 ? "Repeat every \(unit)" : "Repeat every \(pattern.every) \(unit)"
+    }
+
+    private var scheduleAnchor: Date {
+        if hasStart { return start }
+        return Calendar.current.date(from: DateComponents(year: 1, month: 1, day: 1)) ?? start
     }
 
     private func move(to next: Int) {
@@ -121,10 +138,11 @@ struct RuleEditor: View {
         case .daily:
             EmptyView()
         case .weekly:
-            let labels = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-            let fallback = [(Calendar.current.component(.weekday, from: start) + 5) % 7]
-            ForEach(labels.indices, id: \.self) { index in
-                Toggle(labels[index], isOn: Binding(
+            let calendar = Calendar.current
+            let labels = calendar.standaloneWeekdaySymbols
+            let fallback = [(calendar.component(.weekday, from: scheduleAnchor) + 5) % 7]
+            ForEach(0..<7) { index in
+                Toggle(labels[(index + 1) % 7], isOn: Binding(
                     get: { (pattern.weekdays ?? fallback).contains(index) },
                     set: { enabled in
                         var selection = Set(pattern.weekdays ?? fallback)
@@ -141,7 +159,7 @@ struct RuleEditor: View {
             if pattern.frequency == .yearly {
                 Text("Month").font(.subheadline.weight(.semibold))
                 EditorChoices(options: (1...12).map { ($0, Calendar.current.shortMonthSymbols[$0 - 1]) },
-                              selection: Binding(get: { pattern.yearMonth ?? Calendar.current.component(.month, from: start) },
+                              selection: Binding(get: { pattern.yearMonth ?? Calendar.current.component(.month, from: scheduleAnchor) },
                                                  set: { pattern.yearMonth = $0 }), theme: theme)
             } else {
                 DisclosureGroup("Months") {
@@ -174,6 +192,10 @@ struct RuleEditor: View {
                 error = "Choose at least one weekday."
                 return
             }
+            if (schedule.frequency == .monthly || schedule.frequency == .twiceMonthly) && schedule.months == [] {
+                error = "Choose at least one month."
+                return
+            }
             let encoded = try JSONEncoder().encode(schedule)
             let rule = existing ?? RecurringRule(name: name, cents: cents, category: category, kind: kind, day: day)
             rule.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -191,6 +213,82 @@ struct RuleEditor: View {
             dismiss()
         } catch {
             context.rollback()
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+struct ScheduledOccurrenceRow: View {
+    @Environment(\.modelContext) private var context
+    @State private var showingDetails = false
+    @State private var editingRule: RecurringRule?
+    @State private var error: String?
+    let item: WorkspaceOccurrence
+    let theme: WorkspaceTheme
+    let categoryHistory: () -> [EntryKind: [String]]
+    let schedule: () -> RecurringRule?
+
+    var body: some View {
+        Button { showingDetails = true } label: {
+            HStack {
+                Image(systemName: "clock").foregroundStyle(theme.gold).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.name).font(.subheadline.weight(.semibold))
+                    Text(item.date.formatted(.dateTime.day().month(.abbreviated)))
+                        .font(.caption).foregroundStyle(theme.muted)
+                }
+                Spacer()
+                Text(Money.format(item.cents)).bold()
+                    .foregroundStyle(item.kind == .income ? theme.positive : theme.negative)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(theme.muted)
+            }.frame(minHeight: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens scheduled payment details")
+        .sheet(isPresented: $showingDetails, onDismiss: openScheduleEditor) { details }
+        .sheet(item: $editingRule) { RuleEditor(existing: $0, categoryHistory: categoryHistory()) }
+    }
+
+    @State private var editAfterDismissal = false
+
+    private var details: some View {
+        EditorPage(title: item.name, theme: theme, close: { showingDetails = false },
+                   actionTitle: item.kind == .income ? "Record income" : "Record payment", action: record) {
+            EditorPanel(theme: theme) {
+                Label("Scheduled", systemImage: "clock").foregroundStyle(theme.gold)
+                Text(Money.format(item.cents)).font(.system(.largeTitle, design: .rounded, weight: .semibold))
+                    .foregroundStyle(item.kind == .income ? theme.positive : theme.negative)
+                Divider()
+                LabeledContent("Date", value: item.date.formatted(.dateTime.weekday(.wide).day().month(.wide).year()))
+                LabeledContent("Type", value: item.kind.title)
+                LabeledContent("Category", value: item.category)
+                if let rule = schedule() {
+                    LabeledContent("Frequency", value: rule.pattern.frequency.title)
+                    Button {
+                        editAfterDismissal = true
+                        showingDetails = false
+                    } label: {
+                        Label("Edit recurring schedule", systemImage: "calendar")
+                            .frame(minHeight: 44)
+                    }.buttonStyle(.plain).foregroundStyle(theme.gold)
+                }
+            }
+            if let error { Text(error).font(.subheadline).foregroundStyle(theme.negative) }
+        }
+        .onDisappear { error = nil }
+    }
+
+    private func openScheduleEditor() {
+        guard editAfterDismissal else { return }
+        editAfterDismissal = false
+        editingRule = schedule()
+    }
+
+    private func record() {
+        do {
+            try BudgetStore.post(item, into: context)
+            showingDetails = false
+        } catch {
             self.error = error.localizedDescription
         }
     }
