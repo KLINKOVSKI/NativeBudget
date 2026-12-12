@@ -91,6 +91,7 @@ struct RootView: View {
     @State private var pastedCSV = ""
     @State private var csvPreview: CSVImport.WalletImport?
     @State private var reviewingCSV = false
+    @State private var confirmingSignChange = false
     @State private var importMessage: String?
     @State private var addRule = false
     @State private var editingRule: RecurringRule?
@@ -430,6 +431,7 @@ struct RootView: View {
     private var budget: some View {
         VStack(alignment:.leading,spacing:16) {
             ring
+            if tracking { refundReview }
             heading("Income", tracking ? totals.actualIncome : totals.plannedIncome)
             card {
                 Button {
@@ -473,6 +475,27 @@ struct RootView: View {
             card { Button { showFlow = true } label: { HStack { Spacer(); Text("Where your money goes").font(.headline); Spacer(); Image(systemName:"arrow.up.left.and.arrow.down.right") } }; WorkspaceFlow(parts:flowParts, source:tracking ? "Expected income" : "Planned income", income:tracking ? totals.expectedIncome : totals.plannedIncome, theme:theme).frame(minHeight:190) }
         }
     }
+    @ViewBuilder private var refundReview: some View {
+        let credits = monthly.filter { $0.kindRaw == EntryKind.expense.rawValue && $0.cents < 0 }
+        if !credits.isEmpty {
+            card {
+                DisclosureGroup {
+                    Text("These entries increase your remaining balance. Tap an entry to change it to a purchase.")
+                        .font(.subheadline).foregroundStyle(theme.muted)
+                    ForEach(credits) { entry in
+                        Button { editEntry = entry } label: { EntryRow(entry: entry) }.buttonStyle(.plain)
+                    }
+                    if credits.contains(where: { $0.source == "csv" }) {
+                        Button("Review CSV purchase sign") { showWallet = true }
+                    }
+                } label: {
+                    LabeledContent("Refunds", value: "+" + Money.format(credits.reduce(Int64(0)) { $0 - $1.cents }))
+                        .font(.subheadline.weight(.semibold))
+                }
+            }
+        }
+    }
+
     private var calendarView: some View {
         VStack(alignment: .leading, spacing: 14) {
             ViewThatFits(in: .horizontal) {
@@ -1100,9 +1123,18 @@ struct RootView: View {
                         Button("Unlink", role: .destructive) { bookmark = Data() }
                     }.font(.subheadline.weight(.semibold))
                 }
-                Text("Purchase sign").font(.subheadline.weight(.medium))
-                EditorChoices(options: [(1, "Positive"), (-1, "Negative")],
-                              selection: Binding(get: { purchaseSign }, set: changePurchaseSign), theme: theme)
+                Text("How does a purchase appear in Budget.csv?").font(.subheadline.weight(.medium))
+                EditorChoices(options: [(1, "100.00"), (-1, "−100.00")],
+                              selection: Binding(get: { purchaseSign }, set: { sign in
+                                  guard sign != purchaseSign else { return }
+                                  if entries.contains(where: { $0.source == "csv" && $0.kindRaw == "expense" }) {
+                                      confirmingSignChange = true
+                                  } else {
+                                      changePurchaseSign(sign)
+                                  }
+                              }), theme: theme)
+                Text("Amounts with the opposite sign count as refunds.")
+                    .font(.caption).foregroundStyle(theme.muted)
                 DisclosureGroup("Paste CSV") {
                     TextEditor(text: $pastedCSV)
                         .font(.system(.footnote, design: .monospaced))
@@ -1145,6 +1177,12 @@ struct RootView: View {
                 importMessage = error.localizedDescription
             }
         }
+        .confirmationDialog("Reverse CSV purchases and refunds?", isPresented: $confirmingSignChange, titleVisibility: .visible) {
+            Button("Reverse CSV expenses") { changePurchaseSign(-purchaseSign) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This switches purchases and refunds across all periods for expenses linked to the archived CSV, including splits. Future imports will use this sign too.")
+        }
         .confirmationDialog("Import Apple Pay payments", isPresented: $reviewingCSV, titleVisibility: .visible) {
             Button("Merge into ledger") {
                 guard let preview = csvPreview else { return }
@@ -1161,7 +1199,9 @@ struct RootView: View {
             Button("Cancel", role: .cancel) { csvPreview = nil; pickedBookmark = nil }
         } message: {
             if let preview = csvPreview {
-                Text("\(preview.rows.count) valid · \(preview.skipped) skipped · \(preview.repaired) repaired. Matching payments will be retained.")
+                let purchases = preview.rows.filter { $0.amount * Double(purchaseSign) > 0 }.count
+                let refunds = preview.rows.filter { $0.amount * Double(purchaseSign) < 0 }.count
+                Text("\(purchases) purchases · \(refunds) refunds · \(preview.skipped) skipped · \(preview.repaired) repaired. Matching payments will be retained. If purchases appear as refunds, cancel and change the purchase sign.")
             }
         }
         .alert("Apple Pay import", isPresented: Binding(get: { importMessage != nil }, set: { if !$0 { importMessage = nil } })) {

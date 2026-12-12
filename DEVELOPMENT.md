@@ -33,6 +33,8 @@ Reference: Finance PWA v4.1. Target: native SwiftUI on iPhone, Xcode 27 Actions 
 
 ## Verification
 
+- [Tracking direction build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/48998422041) passed core tests, app and widget compilation, and unsigned IPA packaging. Purchase and Refund determine the sign of manual expenses. Tracking lists credits for review. CSV sign changes require confirmation for existing expense rows and reverse their split amounts too. Verified €1,000 income with a €100 purchase (€900 left) or refund (€1,100 left) for manual entries and both CSV conventions. Verify the correction UI on device. Existing credits require review because a signed amount alone cannot distinguish a real refund from an incorrectly imported purchase.
+
 - [Quick entry and merchant review build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/48997596435) passed the Foundation suite, unsigned app and widget build, and IPA packaging. New checks cover merchant matching, transaction types, conflicting categories, split exclusion, recents and rule precedence. Device interaction tests are pending.
 
 - Baseline `96530ee`, Actions run #4 (`48911972266`), passed on Xcode 27.1 and uploaded an unsigned IPA. Its log reports unassigned icon artwork. Asset metadata is now present in source.

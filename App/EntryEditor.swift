@@ -21,6 +21,7 @@ struct EntryEditor: View {
     @State private var date: Date
     @State private var merchant: String
     @State private var amount: String
+    @State private var refund: Bool
     @State private var category: String
     @State private var kind: EntryKind
     @State private var notes: String
@@ -38,14 +39,17 @@ struct EntryEditor: View {
         _date = State(initialValue: existing?.date ?? date)
         _choseCategory = State(initialValue: repeatFrom != nil)
         _merchant = State(initialValue: record?.merchant ?? "")
-        _amount = State(initialValue: record.map { Self.amountText($0.cents) } ?? "")
+        let isRefund = record?.kind == .expense && (record?.cents ?? 0) < 0
+        _refund = State(initialValue: isRefund)
+        _amount = State(initialValue: record.map { Self.amountText(abs($0.cents)) } ?? "")
         _category = State(initialValue: record?.category ?? "")
         _kind = State(initialValue: record?.kind ?? initialKind)
         _notes = State(initialValue: existing?.notes ?? "")
         _subcategory = State(initialValue: record?.subcategory ?? "")
         _included = State(initialValue: record?.included ?? true)
         _splits = State(initialValue: record?.splits?.map {
-            SplitDraft(category: $0.category, subcategory: $0.subcategory, amount: Self.amountText($0.cents))
+            SplitDraft(category: $0.category, subcategory: $0.subcategory,
+                       amount: Self.amountText(isRefund ? -$0.cents : $0.cents))
         } ?? [])
     }
 
@@ -104,11 +108,21 @@ struct EntryEditor: View {
                     if existing == nil { category = ""; choseCategory = false }
                 }
             EditorPanel(theme: theme) {
+                if kind == .expense {
+                    Picker("Expense type", selection: $refund) {
+                        Text("Purchase").tag(false)
+                        Text("Refund").tag(true)
+                    }.pickerStyle(.segmented)
+                }
                 Text("Amount (€)").font(.subheadline.weight(.medium)).foregroundStyle(theme.muted)
                 TextField("0.00", text: $amount)
                     .font(.system(.largeTitle, design: .rounded, weight: .semibold)).monospacedDigit()
                     .keyboardType(existing == nil ? .decimalPad : .numbersAndPunctuation)
                     .accessibilityLabel("Amount in euros")
+                if kind == .expense, let value = try? Money.transactionCents(amount, kind: kind, refund: refund) {
+                    Text(refund ? "Adds \(Money.format(abs(value))) back" : "Subtracts \(Money.format(value))")
+                        .font(.caption).foregroundStyle(refund ? theme.positive : theme.muted)
+                }
                 Divider()
                 TextField(existing == nil ? "Merchant or name (optional)" : "Name or merchant", text: $merchant)
                     .textInputAutocapitalization(.words)
@@ -190,11 +204,10 @@ struct EntryEditor: View {
 
     private func save() {
         do {
-            let cents = try Money.cents(amount)
-            guard cents > 0 || kind == .expense else { throw BudgetError.invalidAmount }
+            let cents = try Money.transactionCents(amount, kind: kind, refund: refund)
             let parts: [ExpenseSplit] = try kind == .expense ? splits.map {
                 ExpenseSplit(category: $0.category.trimmingCharacters(in: .whitespacesAndNewlines),
-                             subcategory: $0.subcategory, cents: try Money.cents($0.amount))
+                             subcategory: $0.subcategory, cents: try Money.cents($0.amount) * (refund ? -1 : 1))
             } : []
             guard parts.isEmpty || parts.reduce(0, { $0 + $1.cents }) == cents else {
                 error = "Split amounts must add up to the transaction amount."
