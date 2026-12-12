@@ -200,8 +200,19 @@ struct RootView: View {
                     Button { budgetView = index } label: { Label(["Calendar","Budget","Forecast"][index],systemImage:["calendar","creditcard","chart.line.uptrend.xyaxis"][index]).font(.system(size:13,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth:.infinity).padding(.vertical,11).foregroundStyle(budgetView == index ? theme.deep : Color.white.opacity(0.9)).background(budgetView == index ? Color(hex:0xf8faf5) : Color.clear,in:Capsule()) }.buttonStyle(.plain)
                 }
             }.padding(4).background(.white.opacity(0.12),in:Capsule()).overlay(Capsule().strokeBorder(.white.opacity(0.2)))
-            Menu { ForEach(1...31,id:\.self) { day in Button("Day \(day)") { startDay = day } } } label: { Text(startDay == 1 ? "Calendar month" : "Period starts on day \(startDay)").font(.caption2.weight(.semibold)).padding(.horizontal,13).padding(.vertical,5).background(.white.opacity(0.13),in:Capsule()) }
+            Menu {
+                ForEach(1...31, id: \.self) { day in Button("Start on day \(day)") { startDay = day } }
+            } label: {
+                Label(periodRange.formatted(.interval.day().month(.abbreviated)), systemImage: "chevron.down")
+                    .font(.caption2.weight(.semibold)).padding(.horizontal, 13).padding(.vertical, 5)
+                    .background(.white.opacity(0.13), in: Capsule())
+            }
+            .accessibilityHint("Change the budget period start day")
         }.foregroundStyle(.white).padding(.horizontal,16).padding(.bottom,13).background(LinearGradient(colors:[theme.header,theme.deep],startPoint:.top,endPoint:.bottom))
+    }
+    private var periodRange: Range<Date> {
+        let inclusiveEnd = period.calendar.date(byAdding: .day, value: -1, to: period.end) ?? period.end
+        return period.start..<inclusiveEnd
     }
     private func monthControl(light: Bool = false) -> some View {
         HStack(spacing:3) {
@@ -293,8 +304,28 @@ struct RootView: View {
         let color = palette[abs(row.colorIndex % palette.count)]
         let amount = tracking ? row.actual : row.planned
         let denominator = tracking ? row.planned : totals.plannedIncome
+        let group = prefs.groups.first { $0.id == row.groupID }
+        let fallbackIcon = row.kind == .expense ? "square.grid.2x2" : "banknote"
+        let icon = group?.icon.flatMap { GroupEditor.icons[$0] } ?? fallbackIcon
         return Button { detailGroup = row } label: {
-            HStack(spacing:12) { Image(systemName:row.kind == .expense ? "square.grid.2x2" : "banknote").font(.system(size:19,weight:.medium)).foregroundStyle(color).frame(width:39,height:39).background(color.opacity(0.13),in:RoundedRectangle(cornerRadius:10)); VStack(alignment:.leading,spacing:7) { Text(row.name).font(.subheadline.weight(.semibold)); ProgressView(value:denominator > 0 ? min(1,max(0,Double(amount)/Double(denominator))) : 0).tint(color) }; Spacer(minLength:4); VStack(alignment:.trailing,spacing:4) { Text(Money.format(amount)).font(.subheadline.weight(.heavy)); if tracking { Text("/ \(Money.format(row.planned))").font(.caption2).foregroundStyle(theme.muted) } }.lineLimit(1).minimumScaleFactor(0.55); Image(systemName:"chevron.right").font(.caption).foregroundStyle(theme.muted) }.padding(.vertical,6)
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(color).frame(width: 39, height: 39)
+                    .background(color.opacity(0.13), in: RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(row.name).font(.subheadline.weight(.semibold))
+                    ProgressView(value: denominator > 0 ? min(1, max(0, Double(amount) / Double(denominator))) : 0)
+                        .tint(color)
+                }
+                Spacer(minLength: 4)
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(Money.format(amount)).font(.subheadline.weight(.heavy))
+                    if tracking {
+                        Text("/ \(Money.format(row.planned))").font(.caption2).foregroundStyle(theme.muted)
+                    }
+                }.lineLimit(1).minimumScaleFactor(0.55)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(theme.muted)
+            }.padding(.vertical, 6)
         }.buttonStyle(.plain)
     }
     private var budget: some View {
@@ -302,8 +333,35 @@ struct RootView: View {
             ring
             heading("Income", tracking ? totals.actualIncome : totals.plannedIncome)
             card {
-                Button { incomeInput = NSDecimalNumber(decimal:Decimal(prefs.plannedIncome(key))/100).stringValue; editingIncome = true } label: { HStack { Image(systemName:"wallet.bifold").foregroundStyle(theme.positive).frame(width:39,height:39).background(theme.positive.opacity(0.13),in:RoundedRectangle(cornerRadius:10)); VStack(alignment:.leading) { Text("Salary / income plan").font(.subheadline.weight(.semibold)); Text("Monthly planned income").font(.caption2).foregroundStyle(theme.muted) }; Spacer(); Text(Money.format(prefs.plannedIncome(key))).font(.subheadline.weight(.bold)).foregroundStyle(theme.positive); Image(systemName:"chevron.right").font(.caption) } }.buttonStyle(.plain)
-                if tracking { ForEach(monthly.filter { $0.kindRaw == "income" }) { entry in Button { editEntry = entry } label: { EntryRow(entry:entry) }.buttonStyle(.plain) } }
+                Button {
+                    incomeInput = NSDecimalNumber(decimal: Decimal(prefs.plannedIncome(key)) / 100).stringValue
+                    editingIncome = true
+                } label: {
+                    HStack {
+                        Image(systemName: "wallet.bifold").foregroundStyle(theme.positive).frame(width: 39, height: 39)
+                            .background(theme.positive.opacity(0.13), in: RoundedRectangle(cornerRadius: 10))
+                        VStack(alignment: .leading) {
+                            Text("Salary / income plan").font(.subheadline.weight(.semibold))
+                            Text(prefs.salaryDay.map { "Every month, day \($0)" } ?? "Monthly planned income")
+                                .font(.caption2).foregroundStyle(theme.muted)
+                        }
+                        Spacer()
+                        Text(Money.format(prefs.plannedIncome(key))).font(.subheadline.weight(.bold))
+                            .foregroundStyle(theme.positive)
+                        Image(systemName: "chevron.right").font(.caption)
+                    }
+                }.buttonStyle(.plain)
+                if tracking {
+                    ForEach(monthly.filter { $0.kindRaw == EntryKind.income.rawValue }) { entry in
+                        Button { editEntry = entry } label: { EntryRow(entry: entry) }.buttonStyle(.plain)
+                    }
+                    ForEach(pending.filter { $0.kind == .income }) { occurrenceRow($0) }
+                } else {
+                    ForEach(rules.filter { $0.kindRaw == EntryKind.income.rawValue }) { rule in
+                        Divider()
+                        recurringRuleRow(rule)
+                    }
+                }
                 Divider(); Button(tracking ? "+ Add an income" : "+ Add recurring income") { if tracking { openAdd(defaultDate, kind: .income) } else { openRule(.income) } }.font(.subheadline.weight(.semibold)).foregroundStyle(theme.positive).frame(maxWidth:.infinity)
             }
             heading("Spending by group", tracking ? totals.actualExpenses : totals.plannedExpenses)
@@ -330,9 +388,50 @@ struct RootView: View {
                     Text("Recorded amounts and scheduled items • select a day").font(.caption2).foregroundStyle(theme.muted)
                 }
                 card { HStack { Text(selected.formatted(.dateTime.day().month(.wide).year())).font(.headline); Spacer(); Button { openAdd(selected) } label: { Image(systemName:"plus.circle.fill").font(.title3) } }; HStack { Button("+ Expense") { openAdd(selected) }; Spacer(); Button("+ Income") { openAdd(selected,kind:.income) } }.font(.caption.weight(.semibold)); ForEach(monthly.filter { Calendar.current.isDate($0.date,inSameDayAs:selected) }) { entry in Button { editEntry = entry } label: { EntryRow(entry:entry) }.buttonStyle(.plain) }; ForEach(pending.filter { Calendar.current.isDate($0.date,inSameDayAs:selected) }) { occurrenceRow($0) }; if monthly.allSatisfy({ !Calendar.current.isDate($0.date,inSameDayAs:selected) }) && pending.allSatisfy({ !Calendar.current.isDate($0.date,inSameDayAs:selected) }) { Text("Nothing scheduled or recorded.").font(.subheadline).foregroundStyle(theme.muted) } }
+                calendarSchedules
                 upcomingCard
             }
         }
+    }
+    private var calendarSchedules: some View {
+        card {
+            recurringRuleSection(.expense, title: "Recurring expenses", addTitle: "Add recurring expense",
+                                 icon: "arrow.up.right.circle")
+            Divider()
+            recurringRuleSection(.income, title: "Recurring income", addTitle: "Add recurring income",
+                                 icon: "arrow.down.left.circle")
+        }
+    }
+
+    private func recurringRuleSection(_ kind: EntryKind, title: String, addTitle: String, icon: String) -> some View {
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(rules.filter { $0.kindRaw == kind.rawValue }) { rule in
+                    recurringRuleRow(rule)
+                    Divider()
+                }
+                Button { openRule(kind) } label: { Label(addTitle, systemImage: "plus") }
+                    .font(.subheadline.weight(.semibold))
+            }.padding(.top, 9)
+        } label: {
+            Label(title, systemImage: icon).font(.subheadline.weight(.semibold))
+        }
+    }
+
+    private func recurringRuleRow(_ rule: RecurringRule) -> some View {
+        Button { editingRule = rule } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(rule.name).font(.subheadline.weight(.semibold))
+                    Text(rule.pattern.active ? rule.pattern.frequency.title : "Paused")
+                        .font(.caption).foregroundStyle(theme.muted)
+                }
+                Spacer()
+                Text(Money.format(rule.cents)).font(.subheadline.weight(.bold))
+                    .foregroundStyle(rule.kindRaw == EntryKind.income.rawValue ? theme.positive : theme.ink)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(theme.muted)
+            }.padding(.vertical, 4)
+        }.buttonStyle(.plain)
     }
     private func dayNet(_ day: Date) -> Int64 { monthly.filter { Calendar.current.isDate($0.date,inSameDayAs:day) }.reduce(0) { $0 + ($1.kindRaw == "income" ? $1.cents : -$1.cents) } + pending.filter { Calendar.current.isDate($0.date,inSameDayAs:day) }.reduce(0) { $0 + ($1.kind == .income ? $1.cents : -$1.cents) } }
     private func calendarCell(_ day: Date) -> some View {
@@ -645,7 +744,14 @@ struct RootView: View {
     private var walletImports: some View {
         NavigationStack {
             Form {
-                Section("Apple Pay payments") {
+                Section("Automatic recording") {
+                    NavigationLink {
+                        paymentSetup
+                    } label: {
+                        Label("Set up Apple Pay automation", systemImage: "bolt.circle")
+                    }
+                }
+                Section("Import Apple Pay CSV") {
                     Picker("Amount sign", selection: Binding(get: { purchaseSign }, set: changePurchaseSign)) {
                         Text("Purchases positive").tag(1)
                         Text("Purchases negative").tag(-1)
@@ -711,6 +817,34 @@ struct RootView: View {
                 Text(importMessage ?? "")
             }
         }
+    }
+
+    private var paymentSetup: some View {
+        List {
+            Section("One-time setup in Shortcuts") {
+                if #available(iOS 27.0, *) {
+                    Label("In Library → Automation, tap +. In the editor, choose Automation → Wallet and select the cards to track.", systemImage: "1.circle")
+                    Label("Add Record Budget Payment. Set Amount and Merchant using Select Variable → Transaction under the Wallet trigger. In each field, select the matching property under Get.", systemImage: "2.circle")
+                    Label("Make sure Automation is on and save.", systemImage: "3.circle")
+                } else {
+                    Label("Under Automation, add a Transaction automation, select your cards and choose Run Immediately.", systemImage: "1.circle")
+                    Label("Add Record Budget Payment. Use Shortcut Input for Amount and Merchant, then select the matching property for each field.", systemImage: "2.circle")
+                    Label("Tap Done to save the automation.", systemImage: "3.circle")
+                }
+                Label("Check Activity after your next eligible tap payment.", systemImage: "4.circle")
+                if let url = URL(string: "shortcuts://") {
+                    Link(destination: url) { Label("Open Shortcuts", systemImage: "arrow.up.right") }
+                }
+            }
+            Section("Optional fields") {
+                Text("Set Card from Card or Pass if available, and pass Date and Transaction ID if provided. Currency defaults to EUR. Record only EUR amounts.")
+            }
+            Section {
+                Text("The automation saves directly to the ledger. Use CSV for earlier payments or for payments the automation did not record. A payment sent through both routes can appear twice.")
+            }
+        }
+        .navigationTitle("Apple Pay automation")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func changePurchaseSign(_ sign: Int) {

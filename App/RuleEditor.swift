@@ -4,6 +4,7 @@ import SwiftData
 struct RuleEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
+    @AppStorage("workspacePreferences.v1") private var preferencesData = Data()
     @State private var name: String
     @State private var amount: String
     @State private var category: String
@@ -39,6 +40,13 @@ struct RuleEditor: View {
                     TextField("Name", text: $name)
                     TextField("Amount (EUR)", text: $amount).keyboardType(.decimalPad)
                     TextField("Category", text: $category)
+                    if !suggestedCategories.isEmpty {
+                        Menu("Choose existing category") {
+                            ForEach(suggestedCategories, id: \.self) { name in
+                                Button(name) { category = name }
+                            }
+                        }
+                    }
                     Picker("Type", selection: $kind) {
                         ForEach(EntryKind.allCases) { Text($0.title).tag($0) }
                     }
@@ -66,6 +74,12 @@ struct RuleEditor: View {
                 }
             }
         }
+    }
+
+    private var suggestedCategories: [String] {
+        let groups = (try? JSONDecoder().decode(WorkspacePreferences.self, from: preferencesData))?.groups ?? []
+        let names = groups.filter { $0.kind == kind || (kind == .expense && $0.items != nil) }.flatMap(\.categories)
+        return Set(names).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     @ViewBuilder private var scheduleDays: some View {
