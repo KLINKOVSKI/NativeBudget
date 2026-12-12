@@ -1,0 +1,16 @@
+.DS_Store
+Thumbs.db
+xcuserdata/
+*.xcuserstate
+DerivedData/
+.build/
+build/
+dist/
+*.ipa
+*.p12
+*.mobileprovision
+*.p8
+*.store*
+*.sqlite*
+*.csv
+.env

@@ -1,0 +1,60 @@
+name: Build iOS app
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+      - name: Test budget logic
+        run: |
+          swiftc Shared/BudgetCore.swift Tests/CoreTests.swift -o "$RUNNER_TEMP/nativebudget-tests"
+          "$RUNNER_TEMP/nativebudget-tests"
+      - name: Build iPhone app and widget (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project NativeBudget.xcodeproj \
+            -scheme NativeBudget -configuration Debug \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/NativeBudgetBuild" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
+      - name: Package unsigned IPA
+        run: |
+          APP="$RUNNER_TEMP/NativeBudgetBuild/Build/Products/Debug-iphoneos/NativeBudget.app"
+          test -d "$APP/PlugIns/BudgetWidget.appex"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload" dist
+          ditto "$APP" "$RUNNER_TEMP/ipa/Payload/NativeBudget.app"
+          ditto -c -k --keepParent "$RUNNER_TEMP/ipa/Payload" "$PWD/dist/NativeBudget-unsigned.ipa"
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: NativeBudget-unsigned
+          path: dist/NativeBudget-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 3
+      - name: Upload build log if compilation fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: ${{ runner.temp }}/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 3
