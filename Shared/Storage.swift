@@ -40,7 +40,7 @@ import WidgetKit
     init(id: String) { self.id = id }
 }
 enum BudgetStore {
-    static let group = "group.com.carl.nativebudget"
+    static let group = "group.org.example.nativebudget"
     static func container() throws -> ModelContainer {
         guard let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else { throw BudgetError.noSharedContainer }
         let schema = Schema([StoredEntry.self, RecurringRule.self, MonthlyPlan.self, IgnoredCSVEntry.self])
