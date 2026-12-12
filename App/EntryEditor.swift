@@ -393,7 +393,12 @@ struct RecentMerchants: View {
                 HStack {
                     ForEach(names, id: \.self) { name in
                         Button { merchant = name } label: {
-                            Label(name, systemImage: "clock.arrow.circlepath")
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(name)
+                                if let category = history.suggestion(for: name, kind: kind) {
+                                    Text(category).font(.caption2).foregroundStyle(theme.muted)
+                                }
+                            }
                                 .font(.subheadline).padding(.horizontal, 12).frame(minHeight: 44)
                                 .background(theme.background, in: Capsule())
                         }.buttonStyle(.plain)

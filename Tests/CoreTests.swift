@@ -2,7 +2,48 @@ import Foundation
 
 @main struct CoreTests {
     // All fixture transactions, merchants, dates and amounts are synthetic.
+    static func testSpendingPlan() {
+        let groceries = WorkspaceGroup(name: "Groceries", kind: .expense, categories: ["Groceries"],
+                                       colorIndex: 1, targets: ["2026-11": 35000])
+        let item = WorkspaceOccurrence(id: "daily", date: Date(), name: "Test", category: "Groceries",
+                                       kind: .expense, cents: 1129)
+        let saving = WorkspaceOccurrence(id: "save", date: Date(), name: "Reserve", category: "Savings",
+                                         kind: .savings, cents: 5000)
+        let expense = LedgerEntry(merchant: "Example", cents: 2000, category: "Groceries", kind: .expense)
+        let refund = LedgerEntry(merchant: "Example", cents: -500, category: "Groceries", kind: .expense)
+        let posted = LedgerEntry(id: item.id, merchant: item.name, cents: item.cents, category: item.category,
+                                 kind: .expense, source: "recurring")
+        let before = WorkspaceTotals(entries: [expense, refund], pending: [item, saving], groups: [groceries],
+                                     income: 100000, key: "2026-12")
+        let after = WorkspaceTotals(entries: [expense, refund, posted], pending: [saving], groups: [groceries],
+                                    income: 120000, key: "2026-12")
+        precondition(before.spendingLimit == 35000 && before.spendingLeft == 32371)
+        precondition(after.spendingLeft == before.spendingLeft && after.scheduledExpenses == 0)
+        precondition(after.plannedExpenses == 35000 && after.actualExpenses == 2629)
+        let rest = WorkspaceGroup(name: "Other", kind: .expense, categories: ["Bills"],
+                                  colorIndex: 2, targets: ["2026-12": 193214])
+        let due = WorkspaceOccurrence(id: "bills", date: Date(), name: "Bills", category: "Bills",
+                                      kind: .expense, cents: 24923)
+        let sample = WorkspaceTotals(entries: [expense, posted], pending: [due], groups: [groceries, rest],
+                                     income: 370000, key: "2026-12")
+        precondition(sample.spendingLeft == 200162 && sample.unallocated == 141786)
+        let empty = WorkspaceTotals(entries: [], pending: [], groups: [], income: 0, key: "2026-12")
+        precondition(empty.spendingLeft == 0)
+        let unplanned = WorkspaceTotals(entries: [expense], pending: [saving], groups: [], income: 100000, key: "2026-12")
+        precondition(unplanned.spendingLeft == 93000)
+        let fresh = MerchantHistory()
+        precondition(fresh.suggestion(for: " Carrefour ", kind: .expense) == "Groceries")
+        precondition(fresh.suggestion(for: "Spotify", kind: .income) == nil)
+        precondition(fresh.matches("netf", kind: .expense) == ["Netflix"])
+        let custom = LedgerEntry(merchant: "Carrefour", cents: 500, category: "Travel", kind: .expense)
+        precondition(MerchantHistory(entries: [custom]).suggestion(for: "carrefour", kind: .expense) == "Travel")
+        let selected = CategoryCatalog.sections(for: .expense, groups: [], current: "Groceries")
+        precondition(selected.first?.categories == ["Groceries"])
+        precondition(selected.flatMap(\.categories).filter { $0 == "Groceries" }.count == 1)
+    }
+
     static func main() throws {
+        testSpendingPlan()
         try testTrackingDirection()
         testMerchantHistory()
         let csv = "date;merchant;amount;category;type;currency\n2020-12-01;Example income;1000;Income;income;EUR\n2020-12-02;\"Shop; A\";24,50;Groceries;expense;EUR\n2020-12-02;\"Shop; A\";24,50;Groceries;expense;EUR\n2020-12-03;Example savings;100;Savings;savings;EUR\n2020-11-30;Other;99;Other;expense;EUR"
@@ -141,6 +182,7 @@ import Foundation
         var split = coffee
         split.category = "Mixed"
         split.splits = [.init(category: "Food", subcategory: "", cents: 350)]
+        precondition(split.filterCategories == ["Food"])
         var unknown = coffee
         unknown.category = "Uncategorized"
         let history = MerchantHistory(entries: [unknown, split, coffee, coffee])

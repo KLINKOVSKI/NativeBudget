@@ -32,6 +32,10 @@ public struct LedgerEntry: Codable, Identifiable, Equatable {
     public var splits: [ExpenseSplit]?
     public var included: Bool?
 
+    var filterCategories: [String] {
+        kind == .expense ? expenseContributions.map(\.category) : [category]
+    }
+
     var expenseContributions: [ExpenseSplit] {
         if let splits, !splits.isEmpty { return splits }
         return [.init(category: category, subcategory: subcategory ?? "", cents: cents)]
@@ -485,6 +489,14 @@ public struct WorkspaceTotals {
     public var expectedIncome: Int64 { max(plannedIncome, actualIncome + upcomingIncome) }
     public var unallocated: Int64 { plannedIncome - plannedExpenses - plannedSavings }
     public var remaining: Int64 { expectedIncome - actualExpenses - actualSavings - upcoming }
+    // Tracking is an envelope for expenses. Savings and income have separate progress.
+    public var scheduledExpenses: Int64 {
+        rows.filter { $0.kind == .expense }.reduce(0) { $0 + $1.upcoming }
+    }
+    public var spendingLimit: Int64 {
+        plannedExpenses > 0 ? plannedExpenses : max(0, expectedIncome - max(plannedSavings, actualSavings + upcoming - scheduledExpenses))
+    }
+    public var spendingLeft: Int64 { spendingLimit - actualExpenses - scheduledExpenses }
     public var net: Int64 { actualIncome - actualExpenses - actualSavings }
     public init(entries: [LedgerEntry], pending: [WorkspaceOccurrence], groups: [WorkspaceGroup], income: Int64, key: String, allowance: Int64? = nil) {
         actualIncome = entries.filter { $0.kind == .income }.reduce(0) { $0 + $1.cents }
@@ -591,7 +603,8 @@ enum CategoryCatalog {
         }
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         var names = Set<String>()
-        return (custom + presets(for: kind) + [.init("current", "Other categories", "tag", 7, [current] + additional)]).compactMap { section in
+        let selected = current.isEmpty || !query.isEmpty ? [] : [Section("selected", "Selected", "checkmark.circle", 5, [current])]
+        return (selected + custom + presets(for: kind) + [.init("current", "Other categories", "tag", 7, [current] + additional)]).compactMap { section in
             var result = section
             result.categories = section.categories.filter { name in
                 let key = name.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -2,6 +2,26 @@
 
 Reference: Finance PWA v4.1. Target: native SwiftUI on iPhone, Xcode 27 Actions with unsigned IPA, Windows/Sideloadly, offline use. Keep financial data and signing material outside this public repository.
 
+## Visual and interaction references
+
+The user's Kakeibo screen recordings in the chats “NativeBudget Update” and “Recreate Kakeibo iOS App” are the primary design reference. Keep NativeBudget's own artwork and palette. Prefer direct controls inside the relevant card over generic settings menus. Preserve quick entry for routine transactions. These observations describe target behavior, including work still pending.
+
+- Dec 9, 11:20:20 PM, 00:15–00:38. Budget shows category icons around the ring and a percentage in the center. Tracking puts the remaining amount in the center, with recorded, upcoming and remaining amounts below. Forecast marks today on the chart. The same clip shows Stats and Projection at 00:45–00:52.
+- Dec 10, 2:05:39 AM, 00:08–00:15. The Calendar header collapses to the month on scroll. Selecting a day reveals its net, an add action and icon-led transactions inline. Recurring actions sit below the day details.
+- Dec 10, 2:00:05 AM, 00:01–00:10. Categories form a scrollable three-column grid with colored icons, a selected checkmark and a persistent bottom action.
+- Dec 10, 2:00:58 AM, 00:04–00:28. Starting a recurring expense from Groceries carries the category forward. Frequency choices lead to a month and day grid, optional date bounds and a confirmation showing when the first payment is due.
+
+### Android reference walkthrough, 2026-12-12
+
+Observed in Kakeibo on the emulator with a test ledger. These are reference behaviors, not changes to the Swift app.
+
+- Setup asks for currency, salary and common costs one at a time. Each amount updates the remaining ring before confirmation. Fixed bills offer a day grid. Flexible categories offer weekly weekdays or a monthly allowance. Keep all steps skippable and guard percentages when income is zero. The reference displayed NaN when every step was skipped.
+- Activity starts with the amount. Selecting a merchant suggestion filled the category and moved the checked tile to the front. The last screen grouped reimbursement, pay later, date, trip and recurrence under optional details. A transaction without an assigned account affected spending while leaving account balances unchanged.
+- Budget shows planned allocation and the savings percentage. Tracking behaved like planned spending minus recorded and outstanding expenses, with income progress separate. A test purchase reduced remaining by its amount. Confirming one scheduled item moved it from upcoming to recorded and preserved the forecast closing balance. The cash-flow calculation uses expected income. Keep it separate from the Tracking spending limit.
+- Calendar shows cash, pending expenses and upcoming income separately. A selected date expands in place with the day's net, an add action and individual entries. Recurring expenses, income and transfers remain accessible below. An occurrence opens its own detail screen with editable account, date and recurrence. The monthly editor pairs month selection with a day grid and optional bounds.
+- Keep monthly limits independent of occurrence amounts. After assigning cash and confirming a daily item, the reference showed the daily amount as the monthly limit. Restoring the category budget preserved the daily rule and recovered the original Tracking remainder. Test this case, short months, rounding and duplicate confirmation in NativeBudget.
+- Wealth and Forecast switch from sample data to account balances after manual cash setup. A net-worth goal reflected the new balance. Forecast flagged the first negative day. Stats separated income and expenses. Loan setup and data controls were inspected only. No paid plan was started. Native iPhone behavior and parity remain unverified.
+
 ## Architecture
 
 - `App/` contains the four SwiftUI tabs and native editors. `Shared/BudgetCore.swift`, `FinanceBackup.swift` and `SchedulePattern.swift` are Foundation-only and run in the CI test executable.
@@ -16,7 +36,7 @@ Reference: Finance PWA v4.1. Target: native SwiftUI on iPhone, Xcode 27 Actions 
 | Wallet CSV | Files and paste review, localized dates and amounts, row repair and skip counts, cumulative deduplication, signed refunds, exclusions, reset, sign setting | Test on iPhone with the actual cumulative file and preserve user edits through upgrade. Old absolute-value rows are not silently rewritten on reimport. |
 | Backup and CSV export | Version-3 envelope and state-only input, embedded CSV, overrides and splits, native ledger export, schema-compatible planning and recurrence fields | Verify Files import/export and SwiftData migration on device. Test mixed pre-existing native/PWA data beyond synthetic fixtures. |
 | Budget and Tracking | Custom period chooser, refreshed header and tab bar, salary schedule, allowance, group targets and icons, searchable group manager with a visual group editor, settlement and ring breakdown. | Complete allocation editor, compact scrolling header and metric drilldowns shown in the recordings. |
-| Calendar and Forecast | Month/year navigation, Today, recorded and scheduled markers and legend, selected-day totals, cumulative net and date selection. | Large text can truncate the header and controls. Negative forecast balances use the positive color. Verify on device. |
+| Calendar and Forecast | Month/year navigation, Today, recorded and scheduled markers and legend, selected-day totals, cumulative net and date selection. | Large text can truncate the header and controls. Verify on device. |
 | Recurrence | Two-step editor with recent merchant and category suggestions. Calendar supports all four types, occurrence details, editing, pause and recording. | Dedicated transfer schedules and on-device verification. |
 | Activity | Single-screen entry, optional details, four Kakeibo category shortcuts, repeat from History, merchant suggestions and bulk categorization within the selected period. Search, filters, merchant rules, split editing, reset and exclusion. | Trip linking during entry, split-aware filters and on-device testing of the new editor and review sheet. |
 | Goals and stats | Goals, wishlist, reimbursements, loans, projections, trip date/tag tracking, category, merchant, weekly and monthly views | Match detailed PWA goal and reporting interactions. Hierarchical Sankey still uses the existing simplified native diagram. |
@@ -31,7 +51,16 @@ Reference: Finance PWA v4.1. Target: native SwiftUI on iPhone, Xcode 27 Actions 
 - New entries and schedules suggest an expense rule first, then a single consistent category for the same merchant and type. Explicit choices win. History stays on device. A long press in Activity opens Repeat transaction with the selected period's default date and a separate save step.
 - Activity groups uncategorized, unsplit expenses for the current period. Users can expand a merchant to inspect individual payments. Applying choices updates the selected rows in one save. Generic Apple Pay and Correction labels stay separate. Batch choices do not create merchant rules.
 
+## December 12 implementation
+
+- Tracking shows the spending amount left after net purchases and pending expenses. Without an expense plan, it uses expected income less savings commitments. The widget labels the posted balance as recorded net. Stats switches between expenses and income.
+- Budget has a monthly amounts sheet with optional starter groups and a live allocation preview. Blank fields preserve existing targets. Merchant suggestions prioritize rules and history, then use exact local examples for expenses. Activity filters and group subtotals respect split categories.
+- Calendar shows scheduled income, outflows and combined day net. Add a schedule directly from a day or group. The editor previews the next due date within a year and uses a day grid. Forecast marks today and warns about negative period net from zero.
+- Remaining work includes testing Dynamic Type, navigation, calendar selection, group defaults and schedule confirmation on an iPhone. Account-backed Wealth, transfers and goal integration remain outside this revision. No SwiftData model, backup format, Wallet Shortcut or semicolon CSV changes.
+
 ## Verification
+
+- [Tracking direction build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/48998422041) passed core tests, app and widget compilation, and unsigned IPA packaging. Purchase and Refund determine the sign of manual expenses. Tracking lists credits for review. CSV sign changes require confirmation for existing expense rows and reverse their split amounts too. Verified €1,000 income with a €100 purchase (€900 left) or refund (€1,100 left) for manual entries and both CSV conventions. Verify the correction UI on device. Existing credits require review because a signed amount alone cannot distinguish a real refund from an incorrectly imported purchase.
 
 - [Quick entry and merchant review build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/48997596435) passed the Foundation suite, unsigned app and widget build, and IPA packaging. New checks cover merchant matching, transaction types, conflicting categories, split exclusion, recents and rule precedence. Device interaction tests are pending.
 
