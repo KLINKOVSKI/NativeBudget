@@ -14,7 +14,7 @@ struct BudgetProvider: TimelineProvider {
         completion(Timeline(entries: [load()], policy: .after(Date().addingTimeInterval(30 * 60))))
     }
     private func load() -> BudgetWidgetEntry {
-        do { let container = try BudgetStore.container(); let context = ModelContext(container); let values = try context.fetch(FetchDescriptor<StoredEntry>()).map(\.value); return .init(date: Date(), summary: MonthSummary(entries: values)) }
+        do { let container = try BudgetStore.container(requireShared: true); let context = ModelContext(container); let values = try context.fetch(FetchDescriptor<StoredEntry>()).map(\.value); return .init(date: Date(), summary: MonthSummary(entries: values)) }
         catch { return .init(date: Date(), summary: nil) }
     }
 }
@@ -42,7 +42,7 @@ struct BudgetWidgetView: View {
                         Spacer(minLength: 0)
                     }
                 }
-            } else { Text("Open Budget to check storage").font(.caption) }
+            } else { Text("Shared storage unavailable").font(.caption) }
         }.containerBackground(.background, for: .widget)
     }
     private func value(_ label: String, _ cents: Int64, _ color: Color) -> some View { VStack(alignment: .leading) { Text(label).font(.caption2).foregroundStyle(.secondary); Text(Money.format(cents)).font(.caption.weight(.semibold)).foregroundStyle(color).minimumScaleFactor(0.5).lineLimit(1) } }

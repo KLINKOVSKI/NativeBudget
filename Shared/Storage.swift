@@ -41,8 +41,19 @@ import WidgetKit
 }
 enum BudgetStore {
     static let group = "group.org.example.nativebudget"
-    static func container() throws -> ModelContainer {
-        guard let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else { throw BudgetError.noSharedContainer }
+    static func container(requireShared: Bool = false) throws -> ModelContainer {
+        let files = FileManager.default
+        let directory: URL
+        if let shared = files.containerURL(forSecurityApplicationGroupIdentifier: group) {
+            directory = shared
+        } else {
+            guard !requireShared else { throw BudgetError.noSharedContainer }
+            // Sideloaded builds without an App Group use the app's private sandbox.
+            directory = try files.url(for: .applicationSupportDirectory,
+                                      in: .userDomainMask,
+                                      appropriateFor: nil,
+                                      create: true)
+        }
         let schema = Schema([StoredEntry.self, RecurringRule.self, MonthlyPlan.self, IgnoredCSVEntry.self])
         let config = ModelConfiguration(schema: schema, url: directory.appendingPathComponent("Budget.store"), cloudKitDatabase: .none)
         return try ModelContainer(for: schema, configurations: [config])
