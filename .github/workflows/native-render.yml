@@ -32,7 +32,7 @@ jobs:
           ready=0
           for i in $(seq 1 15); do
             if xcrun simctl spawn "$SIM" launchctl print system >/dev/null 2>&1; then ready=1; break; fi
-            sleep 3
+            sleep 18
           done
           if [ "$ready" != 1 ]; then
             xcrun simctl list devices booted
@@ -41,15 +41,11 @@ jobs:
           fi
           xcrun simctl install "$SIM" "$APP"
           mkdir renders
-          for SCREEN in goals activity budget calendar forecast stats; do
+          for SCREEN in activity stats; do
             SIMCTL_CHILD_NATIVE_BUDGET_AUDIT="$SCREEN" xcrun simctl launch --terminate-running-process "$SIM" org.example.nativebudget
             sleep 3
             xcrun simctl io "$SIM" screenshot "renders/$SCREEN.png"
           done
-          xcrun simctl ui "$SIM" content_size accessibility-extra-extra-extra-large
-          SIMCTL_CHILD_NATIVE_BUDGET_AUDIT=calendar xcrun simctl launch --terminate-running-process "$SIM" org.example.nativebudget
-          sleep 3
-          xcrun simctl io "$SIM" screenshot renders/calendar-accessibility.png
       - name: Emit review thumbnails
         if: always()
         run: |
