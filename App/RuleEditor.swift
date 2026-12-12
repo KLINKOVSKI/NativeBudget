@@ -23,14 +23,15 @@ struct RuleEditor: View {
     let existing: RecurringRule?
     let categoryHistory: [EntryKind: [String]]
 
-    init(initialKind: EntryKind = .expense, initialDate: Date = Date(), existing: RecurringRule? = nil,
+    init(initialKind: EntryKind = .expense, initialDate: Date = Date(), initialCategory: String = "", existing: RecurringRule? = nil,
          categoryHistory: [EntryKind: [String]] = [:]) {
         self.existing = existing
         self.categoryHistory = categoryHistory
         let previous = existing?.pattern ?? SchedulePattern()
-        _name = State(initialValue: existing?.name ?? "")
+        _name = State(initialValue: existing?.name ?? initialCategory)
         _amount = State(initialValue: existing.map { NSDecimalNumber(decimal: Decimal($0.cents) / 100).stringValue } ?? "")
-        _category = State(initialValue: existing?.category ?? "")
+        _category = State(initialValue: existing?.category ?? initialCategory)
+        _choseCategory = State(initialValue: !initialCategory.isEmpty)
         _kind = State(initialValue: existing.flatMap { EntryKind(rawValue: $0.kindRaw) } ?? initialKind)
         _day = State(initialValue: min(31, max(1, existing?.day ?? Calendar.current.component(.day, from: initialDate))))
         _pattern = State(initialValue: previous)
@@ -108,6 +109,10 @@ struct RuleEditor: View {
             EditorChoices(options: SchedulePattern.Frequency.allCases.map { ($0, $0.title) },
                           selection: $pattern.frequency, theme: theme)
             EditorPanel(theme: theme) {
+                if pattern.active, let due = nextDue {
+                    Label("Next due \(due.formatted(date: .abbreviated, time: .omitted))", systemImage: "calendar.badge.clock")
+                        .font(.subheadline.bold()).foregroundStyle(theme.gold)
+                }
                 Toggle("Active", isOn: $pattern.active)
                 Divider()
                 Stepper(repeatInterval, value: $pattern.every, in: 1...365)
@@ -121,6 +126,21 @@ struct RuleEditor: View {
                 if hasEnd { DatePicker("Ends", selection: $end, displayedComponents: .date).datePickerStyle(.compact) }
             }
         }
+    }
+
+    private var nextDue: Date? {
+        var rule = pattern
+        let calendar = Calendar.current
+        rule.start = hasStart ? FinanceBackup.dateKey(start) : nil
+        rule.end = hasEnd ? FinanceBackup.dateKey(end) : nil
+        var date = calendar.startOfDay(for: hasStart ? max(start, Date()) : Date())
+        for _ in 0...366 {
+            if hasEnd && date > end { break }
+            if rule.occurs(on: date, day: day, calendar: calendar) { return date }
+            guard let next = calendar.date(byAdding: .day, value: 1, to: date) else { break }
+            date = next
+        }
+        return nil
     }
 
     private var repeatInterval: String {
@@ -175,7 +195,18 @@ struct RuleEditor: View {
                 ))
             }
         case .monthly, .twiceMonthly, .yearly:
-            Stepper("Day of month: \(day)", value: $day, in: 1...31)
+            Text("Day of month").font(.subheadline.bold())
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 5) {
+                ForEach(1...31, id: \.self) { number in
+                    Button { day = number } label: {
+                        Text(String(number)).font(.subheadline.bold()).minimumScaleFactor(0.6)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .foregroundStyle(day == number ? Color.white : theme.ink)
+                            .background(day == number ? theme.deep : theme.background, in: Circle())
+                    }.buttonStyle(.plain).accessibilityAddTraits(day == number ? .isSelected : [])
+                }
+            }
+            if day > 28 { Text("Shorter months use the last day.").font(.caption).foregroundStyle(theme.muted) }
             if pattern.frequency == .twiceMonthly {
                 Stepper("Second day: \(pattern.secondDay)", value: $pattern.secondDay, in: 1...31)
             }

@@ -32,9 +32,21 @@ struct MerchantHistory {
         }
     }
 
+    // UI suggestions only. Never apply these defaults during import or Shortcut capture.
+    private static let examples = [
+        ("Carrefour", "Groceries"), ("Lidl", "Groceries"), ("Monoprix", "Groceries"),
+        ("Spotify", "Subscriptions"), ("Netflix", "Subscriptions"), ("Disney+", "Subscriptions"),
+        ("McDonald's", "Restaurants"), ("Burger King", "Restaurants"), ("SNCF", "Public transport")
+    ]
+
     func matches(_ input: String, kind: EntryKind) -> [String] {
         let query = Self.key(input)
-        return Array((recent[kind] ?? []).lazy.filter {
+        let previous = recent[kind] ?? []
+        let matching = previous.filter { query.isEmpty || (Self.key($0) != query && $0.localizedCaseInsensitiveContains(query)) }
+        if !matching.isEmpty { return Array(matching.prefix(5)) }
+        let seen = Set(previous.map(Self.key))
+        let examples = kind == .expense ? Self.examples.map { $0.0 }.filter { !seen.contains(Self.key($0)) } : []
+        return Array(examples.lazy.filter {
             query.isEmpty || (Self.key($0) != query && $0.localizedCaseInsensitiveContains(query))
         }.prefix(5))
     }
@@ -49,8 +61,11 @@ struct MerchantHistory {
                 return name == "Uncategorized" ? nil : name
             }
         }
-        guard let names = categories[kind]?[key], names.count == 1 else { return nil }
-        return names.first
+        if let names = categories[kind]?[key], !names.isEmpty {
+            return names.count == 1 ? names.first : nil
+        }
+        guard kind == .expense else { return nil }
+        return Self.examples.first { Self.key($0.0) == key }?.1
     }
 }
 

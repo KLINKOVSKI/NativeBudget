@@ -38,12 +38,12 @@ struct BudgetWidgetView: View {
         Group {
             if let summary = entry.summary {
                 switch family {
-                case .accessoryRectangular: VStack(alignment: .leading) { Text("Remaining budget").font(.caption); Text(Money.format(summary.remaining)).font(.headline) }
-                case .accessoryInline: Text("Budget: \(Money.format(summary.remaining))")
+                case .accessoryRectangular: VStack(alignment: .leading) { Text("Recorded net").font(.caption); Text(Money.format(summary.remaining)).font(.headline) }
+                case .accessoryInline: Text("Net: \(Money.format(summary.remaining))")
                 default:
                     VStack(alignment: .leading, spacing: 8) {
                         Text(entry.date.formatted(.dateTime.month(.wide).year())).font(.caption).foregroundStyle(.secondary)
-                        Text("Remaining").font(.caption)
+                        Text("Recorded net").font(.caption)
                         Text(Money.format(summary.remaining)).font(.system(.title2, design: .rounded, weight: .semibold)).minimumScaleFactor(0.5).lineLimit(1)
                         if family != .systemSmall {
                             HStack { value("Income", summary.income, .green); Spacer(); value("Expenses", summary.expenses, .primary); Spacer(); value("Set aside", summary.setAside, .blue) }
