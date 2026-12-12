@@ -54,3 +54,6 @@ dist/
 .env.*
 *.local.xcconfig
 LocalSigning.xcconfig
+
+# Xcode asset catalog metadata, which contains no financial records
+!App/Assets.xcassets/**/Contents.json

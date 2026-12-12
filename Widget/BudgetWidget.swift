@@ -14,8 +14,21 @@ struct BudgetProvider: TimelineProvider {
         completion(Timeline(entries: [load()], policy: .after(Date().addingTimeInterval(30 * 60))))
     }
     private func load() -> BudgetWidgetEntry {
-        do { let container = try BudgetStore.container(requireShared: true); let context = ModelContext(container); let values = try context.fetch(FetchDescriptor<StoredEntry>()).map(\.value); return .init(date: Date(), summary: MonthSummary(entries: values)) }
-        catch { return .init(date: Date(), summary: nil) }
+        do {
+            let now = Date()
+            let calendar = Calendar.current
+            let initial = WorkspacePeriod(month: now, startDay: BudgetStore.widgetStartDay, calendar: calendar)
+            let previous = calendar.date(byAdding: .month, value: -1, to: now) ?? now
+            let period = initial.contains(now) ? initial : WorkspacePeriod(month: previous, startDay: BudgetStore.widgetStartDay, calendar: calendar)
+            let container = try BudgetStore.container(requireShared: true)
+            let context = ModelContext(container)
+            let start = period.start
+            let end = period.end
+            let values = try context.fetch(FetchDescriptor<StoredEntry>(predicate: #Predicate { $0.date >= start && $0.date < end })).map(\.value)
+            return .init(date: period.start, summary: MonthSummary(entries: values, period: period))
+        } catch {
+            return .init(date: Date(), summary: nil)
+        }
     }
 }
 struct BudgetWidgetView: View {

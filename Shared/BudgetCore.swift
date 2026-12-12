@@ -6,6 +6,17 @@ public enum EntryKind: String, Codable, CaseIterable, Identifiable {
     public var title: String { rawValue.capitalized }
 }
 
+public struct ExpenseSplit: Codable, Equatable, Identifiable {
+    public var id = UUID()
+    public var category: String
+    public var subcategory: String
+    public var cents: Int64
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.category == rhs.category && lhs.subcategory == rhs.subcategory && lhs.cents == rhs.cents
+    }
+}
+
 public struct LedgerEntry: Codable, Identifiable, Equatable {
     public var id: String
     public var date: Date
@@ -14,6 +25,17 @@ public struct LedgerEntry: Codable, Identifiable, Equatable {
     public var category: String
     public var kind: EntryKind
     public var source: String
+    public var notes: String?
+    public var card: String?
+    public var account: String?
+    public var subcategory: String?
+    public var splits: [ExpenseSplit]?
+    public var included: Bool?
+
+    var expenseContributions: [ExpenseSplit] {
+        if let splits, !splits.isEmpty { return splits }
+        return [.init(category: category, subcategory: subcategory ?? "", cents: cents)]
+    }
     public init(id: String = UUID().uuidString, date: Date = Date(), merchant: String, cents: Int64, category: String, kind: EntryKind, source: String = "manual") {
         self.id = id; self.date = date; self.merchant = merchant; self.cents = cents; self.category = category; self.kind = kind; self.source = source
     }
@@ -52,21 +74,161 @@ public struct MonthSummary {
     public var setAside: Int64 { savings + investments }
     public var remaining: Int64 { income - expenses - setAside }
     public var categories: [CategoryTotal] = []
-    public init(entries: [LedgerEntry], month: Date = Date(), calendar: Calendar = .current) {
+    public init(entries: [LedgerEntry], month: Date = Date(), calendar: Calendar = .current, period: WorkspacePeriod? = nil) {
         var totals: [String: Int64] = [:]
-        for entry in entries where calendar.isDate(entry.date, equalTo: month, toGranularity: .month) {
+        for entry in entries where period?.contains(entry.date) ?? calendar.isDate(entry.date, equalTo: month, toGranularity: .month) {
             switch entry.kind {
             case .income: income += entry.cents
             case .savings: savings += entry.cents
             case .investment: investments += entry.cents
-            case .expense: expenses += entry.cents; totals[entry.category, default: 0] += entry.cents
+            case .expense:
+                expenses += entry.cents
+                for split in entry.expenseContributions { totals[split.category, default: 0] += split.cents }
             }
         }
         categories = totals.map { CategoryTotal(name: $0.key, cents: $0.value) }.sorted { $0.cents == $1.cents ? $0.name < $1.name : $0.cents > $1.cents }
     }
 }
 
+private extension String {
+    var trimmedCSVField: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
 public enum CSVImport {
+    public struct WalletRow {
+        public let index: Int
+        public let rawDate: String
+        public let merchant: String
+        public let amount: Double
+        public let card: String
+
+        public var pwaID: String { "csv-\(index)" }
+
+        // This is the integer signature used by Finance PWA's cumulative merge.
+        public var rawCents: Int64 { Int64(floor(amount * 100 + 0.5)) }
+    }
+
+    public struct WalletImport {
+        public let rows: [WalletRow]
+        public let skipped: Int
+        public let repaired: Int
+    }
+
+    public struct WalletEntry {
+        public let entry: LedgerEntry
+        // Keep edits and deletions made by builds using the old date/absolute-amount ID.
+        public let legacyID: String?
+        public var excluded = false
+    }
+
+    /// Parses the original four positional fields and keeps the original row indexes for JSON overrides.
+    public static func walletRows(_ text: String, allowClassified: Bool = false) throws -> WalletImport {
+        let input = text.hasPrefix("\u{feff}") ? String(text.dropFirst()) : text
+        let header = input.prefix { !$0.isNewline }
+        if !allowClassified,
+           header.range(of: #"^\s*"?Date"?[,;\t]"#, options: [.regularExpression, .caseInsensitive]) != nil,
+           header.range(of: #"\b(Type|Category|Source|Notes|Transaction ID)\b"#, options: [.regularExpression, .caseInsensitive]) != nil {
+            throw BudgetError.invalidCSV("Choose the original Apple Pay Budget.csv. Use a JSON backup to restore classified transactions.")
+        }
+        let separator: Character = header.contains("\t") ? "\t" : header.contains(";") ? ";" : ","
+        var table = try rows(input, separator: separator, tolerateOpenQuote: true)
+        if table.first?.first?.trimmedCSVField.lowercased() == "date" { table.removeFirst() }
+        var skipped = 0
+        var repaired = 0
+        var imported: [WalletRow] = []
+        for (index, raw) in table.enumerated() {
+            guard let row = repairWalletRow(raw, separator: separator) else { skipped += 1; continue }
+            if row.count != raw.count { repaired += 1 }
+            let merchant = row[1].trimmedCSVField
+            guard !merchant.isEmpty, walletDate(row[0]) != nil, let amount = walletAmount(row[2]) else {
+                skipped += 1
+                continue
+            }
+            imported.append(.init(index: index, rawDate: row[0].trimmedCSVField, merchant: merchant, amount: amount, card: row[3].trimmedCSVField))
+        }
+        return .init(rows: imported, skipped: skipped, repaired: repaired)
+    }
+
+    public static func walletEntries(_ rows: [WalletRow], purchaseSign: Int = 1, includeLegacyIDs: Bool = true) -> [WalletEntry] {
+        var counts: [String: Int] = [:]
+        var legacyCounts: [String: Int] = [:]
+        var dates: [String: Date] = [:]
+        // Build each parser's ID in input order, including genuinely identical purchases.
+        return rows.compactMap { row in
+            guard let date = dates[row.rawDate] ?? walletDate(row.rawDate) else { return nil }
+            dates[row.rawDate] = date
+            let signature = framed([row.rawDate, row.merchant, String(row.rawCents), row.card])
+            counts[signature, default: 0] += 1
+            let id = "wallet:\(signature):\(counts[signature]!)"
+            var legacyID: String?
+            if includeLegacyIDs, let legacyDate = parseDate(row.rawDate) {
+                let base = framed([String(legacyDate.timeIntervalSince1970), row.merchant, String(abs(row.rawCents)), "expense", row.card])
+                legacyCounts[base, default: 0] += 1
+                legacyID = "csv:\(base):\(legacyCounts[base]!)"
+            }
+            let cents = Int64(floor(row.amount * Double(purchaseSign == -1 ? -100 : 100) + 0.5))
+            var entry = LedgerEntry(id: id, date: date, merchant: row.merchant, cents: cents,
+                                    category: "Uncategorized", kind: .expense, source: "csv")
+            entry.card = row.card
+            return WalletEntry(entry: entry, legacyID: legacyID)
+        }
+    }
+
+    static func framed(_ fields: [String]) -> String {
+        fields.map { "\($0.utf8.count):\($0)" }.joined()
+    }
+
+    static func repairWalletRow(_ row: [String], separator: Character) -> [String]? {
+        if row.count == 4 { return row }
+        guard separator == ",", row.count > 4 else { return nil }
+        var fields = row
+        if fields[0].range(of: #"^\s*\d{1,2}/\d{1,2}/\d{4}\s*$"#, options: .regularExpression) != nil,
+           fields[1].range(of: #"^\s*\d{1,2}:\d{2}"#, options: .regularExpression) != nil {
+            fields.replaceSubrange(0...1, with: [fields[0] + "," + fields[1]])
+        }
+        if fields.count == 4 { return fields }
+        let date = fields.removeFirst()
+        let card = fields.removeLast()
+        var amount = fields.removeLast()
+        if fields.count > 1,
+           amount.range(of: #"^\s*\d{1,2}\s*€?\s*$"#, options: .regularExpression) != nil,
+           fields.last?.range(of: #"^\s*-?\d+\s*$"#, options: .regularExpression) != nil {
+            amount = fields.removeLast() + "," + amount
+        }
+        return [date, fields.joined(separator: ","), amount, card]
+    }
+
+    static func walletAmount(_ text: String) -> Double? {
+        var number = text.filter { "0123456789,.-".contains($0) }
+        if let comma = number.lastIndex(of: ","), let dot = number.lastIndex(of: ".") {
+            number = comma > dot ? number.replacingOccurrences(of: ".", with: "") : number.replacingOccurrences(of: ",", with: "")
+        }
+        if let comma = number.firstIndex(of: ",") { number.replaceSubrange(comma...comma, with: ".") }
+        guard let value = Double(number), value.isFinite, abs(value) <= 1_000_000_000 else { return nil }
+        return value
+    }
+
+    private static let walletDatePatterns = [
+        try! NSRegularExpression(pattern: #"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})"#),
+        try! NSRegularExpression(pattern: #"^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})"#)
+    ]
+
+    /// The PWA assigns a day from the literal prefix, regardless of localized time text or offset.
+    static func walletDate(_ text: String, calendar: Calendar = Calendar(identifier: .gregorian)) -> Date? {
+        for (index, expression) in walletDatePatterns.enumerated() {
+            guard let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { continue }
+            let parts = (1...3).compactMap { Range(match.range(at: $0), in: text).flatMap { Int(text[$0]) } }
+            guard parts.count == 3 else { return nil }
+            let year = parts[index == 0 ? 0 : 2], month = parts[1], day = parts[index == 0 ? 2 : 0]
+            guard year >= 100, (1...12).contains(month), (1...31).contains(day),
+                  let date = calendar.date(from: DateComponents(year: year, month: month, day: day)) else { return nil }
+            let components = calendar.dateComponents([.year, .month, .day], from: date)
+            guard components.year == year, components.month == month, components.day == day else { return nil }
+            return date
+        }
+        return nil
+    }
+
     public static func decode(_ data: Data) throws -> String {
         let bytes = Array(data.prefix(4))
         if bytes.starts(with: [0xff, 0xfe]) || bytes.starts(with: [0xfe, 0xff]) {
@@ -95,7 +257,7 @@ public enum CSVImport {
     }
 
     // Quoted fields, escaped quotes, CRLF, embedded newlines; comma or semicolon delimiter.
-    public static func rows(_ input: String, separator: Character) throws -> [[String]] {
+    public static func rows(_ input: String, separator: Character, tolerateOpenQuote: Bool = false) throws -> [[String]] {
         let chars = Array(input.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").replacingOccurrences(of: "\u{feff}", with: ""))
         var result: [[String]] = [], row: [String] = [], field = "", quoted = false, i = 0
         while i < chars.count {
@@ -108,7 +270,7 @@ public enum CSVImport {
             else { field.append(c) }
             i += 1
         }
-        guard !quoted else { throw BudgetError.invalidCSV("Unclosed quoted CSV field.") }
+        guard !quoted || tolerateOpenQuote else { throw BudgetError.invalidCSV("Unclosed quoted CSV field.") }
         row.append(field); if row.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { result.append(row) }
         return result
     }
@@ -197,14 +359,60 @@ public struct WorkspaceGroup: Codable, Identifiable, Equatable {
     public var categories: [String]
     public var colorIndex: Int
     public var targets: [String: Int64] = [:]
-    public func target(_ key: String) -> Int64 { targets[key] ?? 0 }
+    var items: [WorkspacePlanItem]? = nil
+    var financeID: String? = nil
+    var icon: String? = nil
+    public func target(_ key: String) -> Int64 {
+        if let override = WorkspacePreferences.inherited(targets, at: key) { return override }
+        return items?.reduce(0) { $0 + $1.target(key) } ?? 0
+    }
+
+    func planned(_ key: String, commitments: [String: Int64]) -> Int64 {
+        guard let items, WorkspacePreferences.inherited(targets, at: key) == nil else {
+            return max(target(key), commitments.values.reduce(0, +))
+        }
+        let shortfall = items.filter { $0.category != nil }.reduce(Int64(0)) { result, item in
+            result + max(0, commitments[item.category?.lowercased() ?? "", default: 0] - item.target(key))
+        }
+        let fixed = items.filter { $0.category == nil }.reduce(Int64(0)) { $0 + $1.target(key) }
+        return target(key) + max(0, shortfall - fixed)
+    }
+
     public func matches(_ kind: EntryKind, _ category: String) -> Bool {
-        self.kind == kind && categories.contains { $0.caseInsensitiveCompare(category) == .orderedSame }
+        (self.kind == kind || (items != nil && kind == .expense)) && categories.contains { $0.caseInsensitiveCompare(category) == .orderedSame }
     }
 }
+struct WorkspacePlanItem: Codable, Identifiable, Equatable {
+    var id: String
+    var name: String
+    var category: String?
+    var base: Int64
+    var targets: [String: Int64]
+
+    func target(_ key: String) -> Int64 { WorkspacePreferences.inherited(targets, at: key) ?? base }
+}
+
 public struct WorkspacePreferences: Codable {
     public var income: [String: Int64] = [:]
     public var groups: [WorkspaceGroup] = []
+    var baseIncome: Int64?
+    var allowance: WorkspacePlanItem?
+    var salaryDay: Int?
+
+    func plannedIncome(_ key: String) -> Int64 { Self.inherited(income, at: key) ?? baseIncome ?? 0 }
+
+    static func inherited(_ values: [String: Int64], at key: String) -> Int64? {
+        if let amount = values[key] { return amount }
+        func order(_ key: String) -> Int {
+            let parts = key.split(separator: "-").compactMap { Int($0) }
+            guard parts.count == 2, (1...9999).contains(parts[0]), (1...12).contains(parts[1]) else { return -1 }
+            return parts[0] * 12 + parts[1]
+        }
+        let period = order(key)
+        guard let last = values.keys.filter({ order($0) >= 0 && order($0) <= period })
+            .max(by: { order($0) < order($1) }) else { return nil }
+        return values[last]
+    }
 }
 public struct WorkspacePeriod {
     public let start: Date
@@ -259,13 +467,14 @@ public struct WorkspaceTotals {
     public var unallocated: Int64 { plannedIncome - plannedExpenses - plannedSavings }
     public var remaining: Int64 { expectedIncome - actualExpenses - actualSavings - upcoming }
     public var net: Int64 { actualIncome - actualExpenses - actualSavings }
-    public init(entries: [LedgerEntry], pending: [WorkspaceOccurrence], groups: [WorkspaceGroup], income: Int64, key: String) {
+    public init(entries: [LedgerEntry], pending: [WorkspaceOccurrence], groups: [WorkspaceGroup], income: Int64, key: String, allowance: Int64? = nil) {
         actualIncome = entries.filter { $0.kind == .income }.reduce(0) { $0 + $1.cents }
         upcomingIncome = pending.filter { $0.kind == .income }.reduce(0) { $0 + $1.cents }
-        let postedIncome = entries.filter { $0.kind == .income && $0.source == "recurring" }.reduce(0) { $0 + $1.cents }
-        plannedIncome = income + upcomingIncome + postedIncome
+        let postedIncome = entries.filter { $0.kind == .income && $0.source == "recurring" && !$0.id.hasPrefix("pwa-recurring:salary/") }.reduce(0) { $0 + $1.cents }
+        let plannedOtherIncome = pending.filter { $0.kind == .income && !$0.id.hasPrefix("pwa-recurring:salary/") }.reduce(Int64(0)) { $0 + $1.cents }
+        plannedIncome = income + plannedOtherIncome + postedIncome
         var output: [WorkspaceRow] = groups.map { .init(id: $0.id.uuidString, name: $0.name, kind: $0.kind, colorIndex: $0.colorIndex, planned: $0.target(key), actual: 0, upcoming: 0, groupID: $0.id) }
-        var commitments: [String: Int64] = [:]
+        var commitments: [String: [String: Int64]] = [:]
         func index(_ kind: EntryKind, _ category: String) -> Int {
             if let i = groups.firstIndex(where: { $0.matches(kind, category) }) { return i }
             let label = category.isEmpty ? "Uncategorized" : category
@@ -274,13 +483,38 @@ public struct WorkspaceTotals {
             output.append(.init(id: id, name: label, kind: kind, colorIndex: output.count, planned: 0, actual: 0, upcoming: 0, groupID: nil)); return output.count - 1
         }
         for item in entries where item.kind != .income {
-            let i = index(item.kind, item.category); output[i].actual += item.cents
-            if item.source == "recurring" { commitments[output[i].id, default: 0] += item.cents }
+            if item.kind == .expense {
+                for contribution in item.expenseContributions {
+                    let i = index(item.kind, contribution.category)
+                    output[i].actual += contribution.cents
+                }
+            } else {
+                let i = index(item.kind, item.category)
+                output[i].actual += item.cents
+            }
+            if item.source == "recurring" {
+                let i = index(item.kind, item.category)
+                commitments[output[i].id, default: [:]][item.category.lowercased(), default: 0] += item.cents
+            }
         }
         for item in pending where item.kind != .income {
-            let i = index(item.kind, item.category); output[i].upcoming += item.cents; commitments[output[i].id, default: 0] += item.cents
+            let i = index(item.kind, item.category); output[i].upcoming += item.cents; commitments[output[i].id, default: [:]][item.category.lowercased(), default: 0] += item.cents
         }
-        for i in output.indices { output[i].planned = max(output[i].planned, commitments[output[i].id, default: 0]) }
+        for i in output.indices {
+            let amounts = commitments[output[i].id, default: [:]]
+            output[i].planned = i < groups.count ? groups[i].planned(key, commitments: amounts) : max(0, amounts.values.reduce(0, +))
+        }
+        if let allowance {
+            let categoryTargets = groups.flatMap { $0.items ?? [] }
+                .filter { $0.category != nil }.reduce(Int64(0)) { $0 + $1.target(key) }
+            let scheduledExtras = groups.enumerated().filter { $0.element.kind == .expense }
+                .reduce(Int64(0)) { $0 + max(0, output[$1.offset].planned - $1.element.target(key)) }
+            let reserve = max(0, allowance - categoryTargets - scheduledExtras)
+            if reserve > 0 {
+                output.append(.init(id: "reserve", name: "Unassigned allowance", kind: .expense, colorIndex: 7,
+                                    planned: reserve, actual: 0, upcoming: 0, groupID: nil))
+            }
+        }
         rows = output
     }
 }

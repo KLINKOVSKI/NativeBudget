@@ -1,0 +1,32 @@
+# NativeBudget development
+
+Reference: Finance PWA v4.1. Target: native SwiftUI on iPhone, Xcode 27 Actions with unsigned IPA, Windows/Sideloadly, offline use. Keep financial data and signing material outside this public repository.
+
+## Architecture
+
+- `App/` contains the four SwiftUI tabs and native editors. `Shared/BudgetCore.swift`, `FinanceBackup.swift` and `SchedulePattern.swift` are Foundation-only and run in the CI test executable.
+- SwiftData keeps the ledger, exclusions, recurrence and source backup in the existing `Budget.store`. The app and payment intent use the App Group when available and fall back to private Application Support. The widget opens shared storage only. Do not change bundle, team or group identifiers during an install without testing migration.
+- CSV import keeps signed source rows and occurrence-count IDs. Native edits stay on materialized entries. The original CSV is archived for reset and interoperable export. Legacy IDs are checked to keep old edits and exclusions from duplicating purchases.
+- JSON import merges ledger records without overwriting existing native transactions and loads the backup's planning and appearance settings. Export preserves PWA state fields and reflects native ledger, planning and schedule edits in the PWA envelope. Selected-file data is processed locally.
+
+## Feature checklist
+
+| Area | Implemented in source | Remaining parity or verification |
+| --- | --- | --- |
+| Wallet CSV | Files and paste review, localized dates and amounts, row repair and skip counts, cumulative deduplication, signed refunds, exclusions, reset, sign setting | Test on iPhone with the actual cumulative file and preserve user edits through upgrade. Old absolute-value rows are not silently rewritten on reimport. |
+| Backup and CSV export | Version-3 envelope and state-only input, embedded CSV, overrides and splits, native ledger export, schema-compatible planning and recurrence fields | Verify Files import/export and SwiftData migration on device. Test mixed pre-existing native/PWA data beyond synthetic fixtures. |
+| Budget and Tracking | Custom periods, PWA income and item-target inheritance, salary, allowance, fixed allocations, group targets, settlement and selected ring breakdown | Group-management polish, complete allocation editor and metric drilldowns. |
+| Calendar and Forecast | Month/year navigation, selected date, scheduled/actual amounts, cumulative net and date selection | Match detailed calendar icons and legends and verify on device. |
+| Recurrence | Daily, weekly, monthly, twice-monthly and yearly with intervals, filters, bounds, pause and recording | Dedicated multi-step PWA workflow and occurrence-specific editing. |
+| Activity | History and upcoming, search and filters, merchant rules, notes, subcategories, split editing, reset and exclusion | Verify launch and Files provider behavior. |
+| Goals and stats | Goals, wishlist, reimbursements, loans, projections, trip date/tag tracking, category, merchant, weekly and monthly views | Match detailed PWA goal and reporting interactions. Hierarchical Sankey still uses the existing simplified native diagram. |
+| Appearance and icon | Original wallet art, asset metadata, theme settings, native haptics, ring and forecast interaction | Rendered SwiftUI comparison across orientations and Dynamic Type. |
+| Apple Pay and widgets | Existing Shortcut intent uses the native ledger and merchant rules. Home and Lock Screen widget uses current custom period with shared signing. | Check a signed Shortcut run and widget refresh on iPhone. Free-account private storage cannot be read by an extension. |
+| Legacy settings | Account, transfer, and portfolio fields retained for backup compatibility as in v4.1 | Inactive management views remain out of scope in the PWA reference. |
+
+## Verification
+
+- Baseline `96530ee`, Actions run #4 (`48911972266`), passed on Xcode 27.1 and uploaded an unsigned IPA. Its log reports unassigned icon artwork. Asset metadata is now present in source.
+- This revision passed Foundation core checks on Linux Swift 6.2.1 with warnings treated as errors. Coverage includes CSV repair, skipped rows, signatures, corrections, legacy IDs, backup round trip, splits, inherited targets, recurrence dates, amortization and projection.
+- The original PWA loaded a Swift-generated backup and reported the expected edited purchase, correction, manual entry, theme and start day. Its JavaScript schedule, Chromium browser integration and portrait/landscape layout tests passed.
+- Swift syntax parsing, project source references, plist/asset metadata and diff whitespace checks passed. Xcode type-check, simulator rendering, device storage and signing checks are pending. GitHub returned HTTP 403 on branch creation and the browser had no signed-in account.

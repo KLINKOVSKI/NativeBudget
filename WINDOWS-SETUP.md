@@ -8,10 +8,10 @@
 6. After success, open the workflow run and download the `NativeBudget-unsigned` artifact. Extract the outer ZIP to get the IPA. This is not installable without signing.
 
 ## Signing is a separate step
-The existing project requires a valid App Group (`group.org.example.nativebudget`) shared by the main app and widget. Free Apple personal signing does not normally support this entitlement. Do not assume stripping the entitlement will work: the current database explicitly fails if its shared container is unavailable. A free test edition needs an app-only storage adaptation and no widget or a tested alternative. For full widget functionality, configure an eligible Apple Developer team, registered bundle identifiers and shared group, and sign both the app and widget correctly. TestFlight is another paid-program distribution option. No Apple credentials or signing keys are needed for this unsigned workflow. Never commit payment history, signing credentials or provisioning files.
+Widget data sharing requires an App Group shared by both targets. The app uses private local storage if the signed App Group is unavailable, which lets the app run without shared storage. The widget cannot access that private store. Keep the app's signing identity and bundle identifier consistent between installs. If the unsigned IPA requires widget entitlements your signer cannot provide, check Sideloadly's extension options before installing. No Apple credentials or signing keys are needed for the unsigned GitHub build.
 
 ## Verification
-The budgeting logic is unchanged; identifiers and synthetic test fixtures have been anonymized. Core tests were run locally on Linux; the GitHub macOS workflow has not been executed in this environment. The first remote build is the actual Xcode compilation check. If it fails, inspect the red step and download the log if available.
+GitHub Actions run #4 verifies the baseline build. See [DEVELOPMENT.md](DEVELOPMENT.md) for the current revision's verification status. On compilation failure, inspect the failed Xcode step or the uploaded log artifact.
 
 ## Publishing safely
 

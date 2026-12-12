@@ -56,8 +56,137 @@ import Foundation
         let uncategorized = LedgerEntry(date: january, merchant: "Example other", cents: 500, category: "Other", kind: .expense)
         let more = WorkspaceTotals(entries: [recorded, posted, uncategorized], pending: [], groups: [group, savings], income: 100000, key: "2024-1")
         precondition(more.actualExpenses == 18500 && more.rows.count == 3)
+        try walletCompatibility()
+        try financeBackupCompatibility()
+        testSchedulePatterns(calendar)
+        let loan = PlanningMath.loan(principal: 1_200, annualPercent: 0, months: 12)
+        precondition(loan?.payment == 100 && loan?.interest == 0)
+        let amortized = PlanningMath.loan(principal: 100_000, annualPercent: 4, months: 240)!
+        precondition(abs(amortized.payment - 605.9803) < 0.0001)
+        let projection = PlanningMath.projection(initial: 100, monthly: 50, annualPercent: 0, years: 2)
+        precondition(projection == [100, 700, 1300])
+        print("PASS: zero-rate and fixed-rate loans, annual investment projection")
         print("PASS: custom period boundaries, group allocation, scheduled commitments and settlement reconciliation")
         print("PASS: grouped currency, narrow spaces, date variants, UTF-16, headerless CSV and field diagnostics")
         print("PASS: CSV quoting, stable identifiers, repeated identical purchases, append detection, monthly totals, decimal precision, invalid input and currency rejection")
     }
+    static func walletCompatibility() throws {
+        let csv = "\u{feff}Date,What,Cost,Wallet\r\n" +
+            "bad,row\r\n" +
+            "09/12/2026, 12:01,Example Shop,25,50,Example Card\r\n" +
+            "09/12/2026 à midi,Correction,-25.50,Example Card\r\n" +
+            "31/02/2026,Invalid date,5,Card\r\n" +
+            "2026-12-10T23:30:00-03:00,\"Cafe, Central\",EUR 4.255,Card\r\n" +
+            "2026-12-10T23:30:00-03:00,\"Cafe, Central\",EUR 4.255,Card"
+        let parsed = try CSVImport.walletRows(csv)
+        precondition(parsed.rows.map(\.index) == [1, 2, 4, 5])
+        precondition(parsed.skipped == 2 && parsed.repaired == 1)
+        let entries = CSVImport.walletEntries(parsed.rows)
+        precondition(entries.map { $0.entry.cents } == [2550, -2550, 426, 426])
+        precondition(Set(entries.map { $0.entry.id }).count == 4)
+        precondition(FinanceBackup.dateKey(entries[2].entry.date) == "2026-12-10")
+        let reversedSign = CSVImport.walletEntries(parsed.rows, purchaseSign: -1)
+        precondition(reversedSign[0].entry.id == entries[0].entry.id && reversedSign[0].entry.cents == -2550)
+        let old = try CSVImport.parse("Date,Merchant,Amount,Card\n09/12/2026, 12:01,Example Shop,25,50,Example Card")
+        precondition(entries[0].legacyID == old.first?.id)
+        let headerless = try CSVImport.walletRows("2026/12/09;Example Merchant;1.234,56 EUR;Card")
+        precondition(headerless.rows.first?.rawCents == 123456)
+        let tab = try CSVImport.walletRows("Date\tMerchant\tAmount\tCard\n09/12/2026\tExample Merchant\t24,90 EUR\t")
+        precondition(tab.rows.first?.card == "" && tab.rows.first?.rawCents == 2490)
+        do {
+            _ = try CSVImport.walletRows("Date,Merchant,Amount,Type,Category\n2026-12-09,Shop,5,expense,Other")
+            fatalError("Accepted a classified export")
+        } catch is BudgetError {}
+        print("PASS: positional Wallet CSV, repair/skip counts, signed corrections, literal dates, legacy IDs and duplicate counts")
+    }
+
+    static func financeBackupCompatibility() throws {
+        let fixture = """
+        {"format":"FinanceDashboardV3","state":{
+          "version":3,"income":1000,"purchaseSign":-1,
+          "categories":[{"id":"food","name":"Food","limit":30},{"id":"home","name":"Home","limit":70}],
+          "allocations":[{"id":"daily","name":"Everyday","amount":400},{"id":"fixed","name":"Fixed","amount":50}],
+          "monthly":{"2026-10":{"income":1200,"limits":{"food":40,"home":70},"allocations":{"fixed":50,"daily":400}}},
+          "rules":[{"pattern":"bAkErY","category":"food","include":true}],
+          "overrides":{"csv-1":{"notes":"trip","amount":-17,"splits":[{"category":"food","amount":10},{"category":"home","amount":7}]},"csv-3":{"type":"ignore","include":false}},
+          "manual":[{"id":"hand","date":"2026-12-10","merchant":"Cash","type":"expense","amount":2,"category":"food","notes":"test"}],
+          "goals":[{"id":"g","name":"Synthetic goal","balance":10,"target":100}],
+          "settings":{"theme":"forest","budgetStartDay":9,"salaryDay":24,
+          "budgetGroups":[{"id":"mix","name":"Mix","purpose":"expense","members":["c:food","c:home","a:fixed"]}]}
+        }}
+        """
+        var envelope = try FinanceBackup(data: Data(fixture.utf8))
+        envelope.csv = "Date,Merchant,Amount,Card\ninvalid,row\n2026-12-09,Bakery,-25,Card\n2026-12-09,Correction,25,Card\n2026-12-10,Example,-5,Card"
+        let initial = envelope.walletLedger(try envelope.walletRows())
+        precondition(initial.map { $0.entry.cents } == [1700, -2500, 500])
+        precondition(initial[0].entry.notes == "trip" && initial[0].entry.category == "Food" && initial[2].excluded)
+        precondition(initial[0].entry.splits?.map(\.cents) == [1000, 700])
+        let preferences = envelope.workspacePreferences()
+        precondition(preferences.plannedIncome("2026-12") == 120000 && preferences.plannedIncome("2026-9") == 100000)
+        precondition(preferences.groups.first?.target("2026-12") == 16000)
+        precondition(preferences.groups.first?.planned("2026-12", commitments: ["food": 10000]) == 17000)
+        precondition(preferences.allowance?.target("2026-12") == 40000 && preferences.salaryDay == 24)
+
+        let extra = try CSVImport.walletRows("2026-12-11,Example,-9,Card").rows
+        try envelope.appendWalletRows(extra)
+        let appended = envelope.walletLedger(try envelope.walletRows())
+        precondition(appended.map { $0.entry.cents } == [1700, -2500, 500, 900])
+        precondition(appended[2].excluded && appended[0].entry.id == initial[0].entry.id)
+        var edited = appended[0].entry
+        edited.merchant = "Example bakery"
+        edited.notes = "edited locally"
+        let native = LedgerEntry(id: "example-manual", date: edited.date, merchant: "Example contribution", cents: 1500,
+                                 category: "Savings", kind: .savings)
+        let source = [edited, appended[1].entry, appended[3].entry, native] + envelope.manualLedger()
+        var output = try envelope.exporting(entries: source, exclusions: [appended[2].entry.id], startDay: 9, theme: "forest")
+        output.exportWorkspace(preferences)
+        let reopenedPreferences = output.workspacePreferences()
+        precondition(reopenedPreferences.plannedIncome("2026-12") == 120000)
+        precondition(reopenedPreferences.groups.first?.target("2026-12") == 16000)
+        let ledger = String(decoding: output.ledgerCSV(source), as: UTF8.self)
+        precondition(ledger.hasPrefix("Date,Merchant,Amount,Card,Type,Category,Subcategory,Include,Account,Notes"))
+        precondition(ledger.contains("Example bakery") && ledger.contains("Example contribution"))
+        let roundTrip = try FinanceBackup(data: output.encoded())
+        let reread = roundTrip.walletLedger(try roundTrip.walletRows())
+        let manual = roundTrip.manualLedger()
+        precondition(reread[0].entry.merchant == edited.merchant && reread[0].entry.notes == edited.notes && reread[0].entry.splits == edited.splits)
+        precondition(reread[2].excluded && roundTrip.theme == "forest" && roundTrip.periodStart == 9)
+        precondition(manual.contains { $0.id == native.id && $0.kind == .savings && $0.cents == native.cents })
+        precondition((roundTrip.state["goals"] as? [[String: Any]])?.first?["name"] as? String == "Synthetic goal")
+        print("PASS: PWA envelope, retained unknown state, remapped CSV override gaps, exclusions, edits, splits and inherited budget targets")
+    }
+
+    static func testSchedulePatterns(_ calendar: Calendar) {
+        func dates(_ pattern: SchedulePattern, year: Int, month: Int, day: Int) -> [Int] {
+            let start = calendar.date(from: DateComponents(year: year, month: month, day: 1))!
+            return calendar.range(of: .day, in: .month, for: start)!.filter {
+                let date = calendar.date(byAdding: .day, value: $0 - 1, to: start)!
+                return pattern.occurs(on: date, day: day, calendar: calendar)
+            }
+        }
+        var pattern = SchedulePattern()
+        precondition(dates(pattern, year: 2024, month: 2, day: 31) == [29])
+        pattern.frequency = .twiceMonthly
+        pattern.secondDay = 30
+        precondition(dates(pattern, year: 2024, month: 2, day: 31) == [29])
+        pattern.frequency = .weekly
+        pattern.start = "2024-03-28"
+        pattern.every = 2
+        pattern.weekdays = [0, 3]
+        precondition(dates(pattern, year: 2024, month: 4, day: 1) == [8, 11, 22, 25])
+        pattern.frequency = .daily
+        pattern.start = "2024-03-31"
+        pattern.end = "2024-04-06"
+        precondition(dates(pattern, year: 2024, month: 4, day: 1) == [2, 4, 6])
+        pattern.frequency = .yearly
+        pattern.start = "2024-02-01"
+        pattern.end = nil
+        pattern.yearMonth = 2
+        precondition(dates(pattern, year: 2025, month: 2, day: 29).isEmpty)
+        precondition(dates(pattern, year: 2026, month: 2, day: 29) == [28])
+        pattern.active = false
+        precondition(dates(pattern, year: 2026, month: 2, day: 29).isEmpty)
+        print("PASS: daily, weekly, twice-monthly, monthly and yearly occurrence dates, bounds and pause")
+    }
+
 }

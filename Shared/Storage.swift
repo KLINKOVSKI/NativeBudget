@@ -10,10 +10,55 @@ import WidgetKit
     var category: String
     var kindRaw: String
     var source: String
+    var notes: String?
+    var card: String?
+    var account: String?
+    var subcategory: String?
+    var splitData: Data?
+    var included: Bool?
     init(_ entry: LedgerEntry) {
-        id = entry.id; date = entry.date; merchant = entry.merchant; cents = entry.cents; category = entry.category; kindRaw = entry.kind.rawValue; source = entry.source
+        id = entry.id
+        date = entry.date
+        merchant = entry.merchant
+        cents = entry.cents
+        category = entry.category
+        kindRaw = entry.kind.rawValue
+        source = entry.source
+        notes = entry.notes
+        card = entry.card
+        account = entry.account
+        subcategory = entry.subcategory
+        included = entry.included
+        if let splits = entry.splits { splitData = try? JSONEncoder().encode(splits) }
     }
-    var value: LedgerEntry { LedgerEntry(id: id, date: date, merchant: merchant, cents: cents, category: category, kind: EntryKind(rawValue: kindRaw) ?? .expense, source: source) }
+
+    var value: LedgerEntry {
+        var entry = LedgerEntry(id: id, date: date, merchant: merchant, cents: cents, category: category,
+                                kind: EntryKind(rawValue: kindRaw) ?? .expense, source: source)
+        entry.notes = notes
+        entry.card = card
+        entry.account = account
+        entry.subcategory = subcategory
+        entry.included = included
+        entry.splits = splitData.flatMap { try? JSONDecoder().decode([ExpenseSplit].self, from: $0) }
+        return entry
+    }
+
+    func apply(_ entry: LedgerEntry) throws {
+        let data = try entry.splits.map { try JSONEncoder().encode($0) }
+        date = entry.date
+        merchant = entry.merchant
+        cents = entry.cents
+        category = entry.category
+        kindRaw = entry.kind.rawValue
+        notes = entry.notes
+        card = entry.card
+        account = entry.account
+        subcategory = entry.subcategory
+        included = entry.included
+        splitData = data
+    }
+
 }
 @Model final class RecurringRule {
     var id: UUID = UUID()
@@ -22,6 +67,22 @@ import WidgetKit
     var category: String
     var kindRaw: String
     var day: Int
+    var patternData: Data?
+    var financeID: String?
+    var pattern: SchedulePattern { patternData.flatMap { try? JSONDecoder().decode(SchedulePattern.self, from: $0) } ?? SchedulePattern() }
+
+    func occurrence(on date: Date, calendar: Calendar) -> WorkspaceOccurrence? {
+        guard cents > 0, pattern.occurs(on: date, day: day, calendar: calendar) else { return nil }
+        let stamp = FinanceBackup.dateKey(date, calendar: calendar)
+        let identifier: String
+        if let financeID { identifier = "pwa-recurring:\(financeID)/\(stamp)" }
+        else if pattern.frequency == .monthly {
+            let parts = calendar.dateComponents([.year, .month], from: date)
+            identifier = "recurring:\(id):\(parts.year ?? 0)-\(parts.month ?? 0)"
+        } else { identifier = "recurring:\(id):\(stamp)" }
+        return .init(id: identifier, date: date, name: name, category: category,
+                     kind: EntryKind(rawValue: kindRaw) ?? .expense, cents: cents)
+    }
     init(name: String, cents: Int64, category: String, kind: EntryKind, day: Int) {
         self.name = name; self.cents = cents; self.category = category; self.kindRaw = kind.rawValue; self.day = day
     }
@@ -39,8 +100,27 @@ import WidgetKit
     @Attribute(.unique) var id: String
     init(id: String) { self.id = id }
 }
+@Model final class StoredFinanceBackup {
+    var document: Data
+    init(document: Data) { self.document = document }
+}
+
 enum BudgetStore {
     static let group = "group.org.example.nativebudget"
+    private static let widgetStartDayKey = "widgetBudgetStartDay"
+
+    private static var sharedDefaults: UserDefaults? {
+        guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil else { return nil }
+        return UserDefaults(suiteName: group)
+    }
+
+    static var widgetStartDay: Int { min(31, max(1, sharedDefaults?.integer(forKey: widgetStartDayKey) ?? 1)) }
+
+    static func synchronizeWidget(startDay: Int) {
+        guard let defaults = sharedDefaults else { return }
+        defaults.set(startDay, forKey: widgetStartDayKey)
+        WidgetCenter.shared.reloadTimelines(ofKind: "BudgetOverview")
+    }
     static func container(requireShared: Bool = false) throws -> ModelContainer {
         let files = FileManager.default
         let directory: URL
@@ -54,27 +134,193 @@ enum BudgetStore {
                                       appropriateFor: nil,
                                       create: true)
         }
-        let schema = Schema([StoredEntry.self, RecurringRule.self, MonthlyPlan.self, IgnoredCSVEntry.self])
+        let schema = Schema([StoredEntry.self, RecurringRule.self, MonthlyPlan.self, IgnoredCSVEntry.self, StoredFinanceBackup.self])
         let config = ModelConfiguration(schema: schema, url: directory.appendingPathComponent("Budget.store"), cloudKitDatabase: .none)
         return try ModelContainer(for: schema, configurations: [config])
     }
-    @MainActor static func importCSV(_ text: String, into context: ModelContext) throws -> Int {
-        let incoming = try CSVImport.parse(text)
-        var ids = Set(try context.fetch(FetchDescriptor<StoredEntry>()).map(\.id)); ids.formUnion(try context.fetch(FetchDescriptor<IgnoredCSVEntry>()).map(\.id)); var added = 0
-        for entry in incoming where ids.insert(entry.id).inserted { context.insert(StoredEntry(entry)); added += 1 }
-        do { try context.save() } catch { context.rollback(); throw error }
-        if added > 0 { WidgetCenter.shared.reloadAllTimelines() }; return added
+    @MainActor private static func backupRecord(_ context: ModelContext) throws -> StoredFinanceBackup? {
+        try context.fetch(FetchDescriptor<StoredFinanceBackup>()).first
+    }
+
+    @MainActor static func currentBackup(_ context: ModelContext) throws -> FinanceBackup {
+        guard let record = try backupRecord(context) else { return FinanceBackup() }
+        return try FinanceBackup(data: record.document)
+    }
+
+    @MainActor private static func storeBackup(_ document: FinanceBackup, into context: ModelContext) throws {
+        let data = try document.encoded()
+        if let record = try backupRecord(context) { record.document = data }
+        else { context.insert(StoredFinanceBackup(document: data)) }
+    }
+
+    @MainActor static func updateBackup(into context: ModelContext, _ update: (inout FinanceBackup) -> Void) throws {
+        var backup = try currentBackup(context)
+        update(&backup)
+        do { try storeBackup(backup, into: context); try context.save() }
+        catch { context.rollback(); throw error }
+    }
+
+    @MainActor private static func ledgerIDs(_ context: ModelContext) throws -> Set<String> {
+        var ids = Set(try context.fetch(FetchDescriptor<StoredEntry>()).map(\.id))
+        ids.formUnion(try context.fetch(FetchDescriptor<IgnoredCSVEntry>()).map(\.id))
+        return ids
+    }
+
+    @MainActor static func importCSV(_ parsed: CSVImport.WalletImport, purchaseSign: Int, into context: ModelContext) throws -> ImportSummary {
+        var ids = try ledgerIDs(context)
+        var document = try currentBackup(context)
+        if (document.csv ?? "").isEmpty { document.state["purchaseSign"] = purchaseSign }
+        let existing = try document.walletRows()
+        let recordedIDs = Set(CSVImport.walletEntries(existing, includeLegacyIDs: false).map { $0.entry.id })
+        let incoming = CSVImport.walletEntries(parsed.rows, includeLegacyIDs: ids.contains { $0.hasPrefix("csv:") })
+        let newCSVRows = zip(parsed.rows, incoming).filter { !recordedIDs.contains($0.1.entry.id) }.map { $0.0 }
+        do {
+            if !newCSVRows.isEmpty { try document.appendWalletRows(newCSVRows) }
+            let projected = document.walletLedger(try document.walletRows())
+            var projectedByID: [String: CSVImport.WalletEntry] = [:]
+            for row in projected { projectedByID[row.entry.id] = row }
+            var added = 0
+            for row in incoming {
+                guard !recordedIDs.contains(row.entry.id),
+                      row.legacyID.map({ !ids.contains($0) }) ?? true,
+                      ids.insert(row.entry.id).inserted,
+                      let item = projectedByID[row.entry.id] else { continue }
+                context.insert(StoredEntry(item.entry))
+                added += 1
+            }
+            if !newCSVRows.isEmpty { try storeBackup(document, into: context); try context.save() }
+            if added > 0 { WidgetCenter.shared.reloadAllTimelines() }
+            return ImportSummary(added: added, duplicates: incoming.count - added, skipped: parsed.skipped, repaired: parsed.repaired)
+        } catch { context.rollback(); throw error }
+    }
+
+    @MainActor static func restoreBackup(_ backup: FinanceBackup, into context: ModelContext) throws -> FinanceBackup {
+        let previous = try currentBackup(context)
+        var restored = backup
+        if restored.csv == nil { restored.csv = previous.csv }
+        let rows = try restored.walletRows()
+        var ids = try ledgerIDs(context)
+        do {
+            for id in restored.state["nativeExcludedIDs"] as? [String] ?? [] where ids.insert(id).inserted {
+                context.insert(IgnoredCSVEntry(id: id))
+            }
+            for row in restored.walletLedger(rows, includeLegacyIDs: ids.contains { $0.hasPrefix("csv:") }) {
+                guard row.legacyID.map({ !ids.contains($0) }) ?? true, ids.insert(row.entry.id).inserted else { continue }
+                if row.excluded { context.insert(IgnoredCSVEntry(id: row.entry.id)) }
+                else { context.insert(StoredEntry(row.entry)) }
+            }
+            for entry in restored.manualLedger() where ids.insert(entry.id).inserted {
+                context.insert(StoredEntry(entry))
+            }
+            var scheduleIDs = Set(try context.fetch(FetchDescriptor<RecurringRule>()).compactMap(\.financeID))
+            for row in restored.state["recurring"] as? [[String: Any]] ?? [] {
+                guard let id = row["id"] as? String, let name = row["name"] as? String,
+                      let amount = FinanceBackup.number(row["amount"]), amount >= 0,
+                      scheduleIDs.insert(id).inserted else { continue }
+                let kind = ((row["nativeKind"] ?? row["type"]) as? String).flatMap(EntryKind.init(rawValue:)) ?? .expense
+                let rule = RecurringRule(name: name, cents: Int64(floor(amount * 100 + 0.5)),
+                                         category: restored.categoryName(row["category"] as? String ?? ""),
+                                         kind: kind, day: (row["day"] as? NSNumber)?.intValue ?? 1)
+                rule.financeID = id
+                rule.patternData = try JSONEncoder().encode(SchedulePattern(pwa: row))
+                context.insert(rule)
+            }
+            try storeBackup(restored, into: context)
+            try context.save()
+            WidgetCenter.shared.reloadAllTimelines()
+            return restored
+        } catch { context.rollback(); throw error }
+    }
+
+    @MainActor static func applyMerchantRules(into context: ModelContext, _ update: (inout FinanceBackup) -> Void) throws {
+        var document = try currentBackup(context)
+        let rows = try document.walletRows()
+        let stored = try context.fetch(FetchDescriptor<StoredEntry>()).filter { $0.source == "csv" }
+        let byID = Dictionary(uniqueKeysWithValues: stored.map { ($0.id, $0) })
+        let includeLegacy = stored.contains { $0.id.hasPrefix("csv:") }
+        let previous = document.walletLedger(rows, includeLegacyIDs: includeLegacy)
+        update(&document)
+        let updated = document.walletLedger(rows)
+        do {
+            for (oldRow, newRow) in zip(previous, updated) {
+                let old = oldRow.entry
+                let new = newRow.entry
+                guard let entry = byID[old.id] ?? oldRow.legacyID.flatMap({ byID[$0] }) else { continue }
+                if entry.category == old.category { entry.category = new.category }
+                if entry.subcategory == old.subcategory { entry.subcategory = new.subcategory }
+                if entry.included == old.included { entry.included = new.included }
+            }
+            try storeBackup(document, into: context)
+            try context.save()
+            WidgetCenter.shared.reloadAllTimelines()
+        } catch { context.rollback(); throw error }
+    }
+
+    @MainActor static func setPurchaseSign(_ sign: Int, into context: ModelContext) throws {
+        var document = try currentBackup(context)
+        guard document.purchaseSign != sign else { return }
+        let rows = try document.walletRows()
+        let stored = try context.fetch(FetchDescriptor<StoredEntry>()).filter { $0.source == "csv" }
+        let includeLegacy = stored.contains { $0.id.hasPrefix("csv:") }
+        let previous = document.walletLedger(rows, includeLegacyIDs: includeLegacy)
+        document.state["purchaseSign"] = sign
+        let updated = document.walletLedger(rows)
+        let byID = Dictionary(uniqueKeysWithValues: stored.map { ($0.id, $0) })
+        do {
+            for (oldRow, newRow) in zip(previous, updated) {
+                let old = oldRow.entry
+                let new = newRow.entry
+                guard let entry = byID[old.id] ?? oldRow.legacyID.flatMap({ byID[$0] }) else { continue }
+                entry.cents = entry.cents == old.cents ? new.cents : -entry.cents
+                if entry.category == old.category { entry.category = new.category }
+                if entry.kindRaw == old.kind.rawValue { entry.kindRaw = new.kind.rawValue }
+                if entry.subcategory == old.subcategory { entry.subcategory = new.subcategory }
+                if entry.included == old.included { entry.included = new.included }
+            }
+            try storeBackup(document, into: context)
+            try context.save()
+            WidgetCenter.shared.reloadAllTimelines()
+        } catch { context.rollback(); throw error }
+    }
+
+    @MainActor static func resetWalletEntry(_ entry: StoredEntry, into context: ModelContext) throws {
+        var document = try currentBackup(context)
+        let rows = try document.walletRows()
+        let raw = CSVImport.walletEntries(rows, includeLegacyIDs: entry.id.hasPrefix("csv:"))
+        guard let index = raw.firstIndex(where: { $0.entry.id == entry.id || $0.legacyID == entry.id }) else {
+            throw BudgetError.invalidCSV("Choose the original Budget.csv to restore this payment's source values.")
+        }
+        var overrides = document.state["overrides"] as? [String: [String: Any]] ?? [:]
+        overrides[rows[index].pwaID] = nil
+        document.state["overrides"] = overrides
+        do {
+            let restored = document.walletLedger(rows)[index].entry
+            try entry.apply(restored)
+            try storeBackup(document, into: context)
+            try context.save()
+            WidgetCenter.shared.reloadAllTimelines()
+        } catch { context.rollback(); throw error }
+    }
+
+    struct ImportSummary {
+        let added: Int
+        let duplicates: Int
+        let skipped: Int
+        let repaired: Int
+
+        var message: String {
+            "\(added) added · \(duplicates) already imported or excluded · \(skipped) skipped · \(repaired) repaired"
+        }
     }
     @MainActor static func add(_ entry: LedgerEntry, into context: ModelContext) throws {
         context.insert(StoredEntry(entry)); do { try context.save() } catch { context.rollback(); throw error }
         WidgetCenter.shared.reloadAllTimelines()
     }
-    @MainActor static func post(_ rule: RecurringRule, month: Date, into context: ModelContext) throws {
-        let cal = Calendar.current; let parts = cal.dateComponents([.year, .month], from: month)
-        guard let start = cal.date(from: parts), let range = cal.range(of: .day, in: .month, for: start), let date = cal.date(byAdding: .day, value: min(rule.day, range.count)-1, to: start) else { return }
-        let id = "recurring:\(rule.id):\(parts.year ?? 0)-\(parts.month ?? 0)"
+    @MainActor static func post(_ item: WorkspaceOccurrence, into context: ModelContext) throws {
+        let id = item.id
         let existing = try context.fetch(FetchDescriptor<StoredEntry>(predicate: #Predicate { $0.id == id }))
         guard existing.isEmpty else { return }
-        try add(LedgerEntry(id: id, date: date, merchant: rule.name, cents: rule.cents, category: rule.category, kind: EntryKind(rawValue: rule.kindRaw) ?? .expense, source: "recurring"), into: context)
+        try add(LedgerEntry(id: id, date: item.date, merchant: item.name, cents: item.cents,
+                            category: item.category, kind: item.kind, source: "recurring"), into: context)
     }
 }

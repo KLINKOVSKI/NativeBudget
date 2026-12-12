@@ -25,7 +25,7 @@ jobs:
           xcodebuild -showsdks
       - name: Test budget logic
         run: |
-          swiftc Shared/BudgetCore.swift Tests/CoreTests.swift -o "$RUNNER_TEMP/nativebudget-tests"
+          swiftc Shared/BudgetCore.swift Shared/FinanceBackup.swift Shared/SchedulePattern.swift Tests/CoreTests.swift -o "$RUNNER_TEMP/nativebudget-tests"
           "$RUNNER_TEMP/nativebudget-tests"
       - name: Build iPhone app and widget (unsigned)
         run: |
