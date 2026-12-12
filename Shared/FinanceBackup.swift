@@ -1,5 +1,59 @@
 import Foundation
 
+/// A local snapshot for entry shortcuts. Callers supply newest transactions first.
+struct MerchantHistory {
+    private var categories: [EntryKind: [String: Set<String>]] = [:]
+    private var recent: [EntryKind: [String]] = [:]
+    private var rules: [[String: Any]] = []
+    private var backup: FinanceBackup?
+
+    static func key(_ merchant: String) -> String {
+        merchant.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    static func canGroup(_ key: String) -> Bool {
+        !key.isEmpty && key != "correction" && key != "apple pay"
+    }
+
+    init(entries: [LedgerEntry] = [], backup: FinanceBackup? = nil) {
+        self.backup = backup
+        rules = backup?.state["rules"] as? [[String: Any]] ?? []
+        for entry in entries where entry.splits?.isEmpty != false {
+            let key = Self.key(entry.merchant)
+            guard Self.canGroup(key) else { continue }
+            if categories[entry.kind]?[key] == nil {
+                recent[entry.kind, default: []].append(entry.merchant)
+                categories[entry.kind, default: [:]][key] = []
+            }
+            let name = entry.category.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty && name != "Uncategorized" && name != entry.kind.title {
+                categories[entry.kind, default: [:]][key, default: []].insert(name)
+            }
+        }
+    }
+
+    func matches(_ input: String, kind: EntryKind) -> [String] {
+        let query = Self.key(input)
+        return Array((recent[kind] ?? []).lazy.filter {
+            query.isEmpty || (Self.key($0) != query && $0.localizedCaseInsensitiveContains(query))
+        }.prefix(5))
+    }
+
+    func suggestion(for merchant: String, kind: EntryKind) -> String? {
+        let key = Self.key(merchant)
+        guard !key.isEmpty else { return nil }
+        if kind == .expense, let backup {
+            let rule = FinanceBackup.matchingRule(for: key, rules: rules)
+            if let id = rule["category"] as? String {
+                let name = backup.categoryName(id)
+                return name == "Uncategorized" ? nil : name
+            }
+        }
+        guard let names = categories[kind]?[key], names.count == 1 else { return nil }
+        return names.first
+    }
+}
+
 /// Stores the PWA document without dropping state keys that have no native editor yet.
 struct FinanceBackup {
     static let format = "FinanceDashboardV3"

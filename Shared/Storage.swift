@@ -147,6 +147,11 @@ enum BudgetStore {
         return try FinanceBackup(data: record.document)
     }
 
+    @MainActor static func merchantHistory(_ context: ModelContext) throws -> MerchantHistory {
+        let request = FetchDescriptor<StoredEntry>(sortBy: [SortDescriptor(\.date, order: .reverse)])
+        return try MerchantHistory(entries: context.fetch(request).map(\.value), backup: currentBackup(context))
+    }
+
     @MainActor private static func storeBackup(_ document: FinanceBackup, into context: ModelContext) throws {
         let data = try document.encoded()
         if let record = try backupRecord(context) { record.document = data }

@@ -104,11 +104,13 @@ struct RootView: View {
     @State private var editingIncome = false
     @State private var incomeInput = ""
     @State private var editEntry: StoredEntry?
+    @State private var repeatEntry: LedgerEntry?
     @State private var editGroup: WorkspaceGroup?
     @State private var detailGroup: WorkspaceRow?
     @State private var message: String?
     @State private var search = ""
     @State private var activityMode = false
+    @State private var reviewingCategories = false
     @State private var activityCategory = ""
     @State private var activityType = ""
     @State private var ringAngle: Double?
@@ -198,6 +200,7 @@ struct RootView: View {
         .sheet(isPresented: $adding) { EntryEditor(date: entryDate, initialKind: entryKind, categoryHistory: categoryHistory) }
         .sheet(isPresented: $choosingDayEntry, onDismiss: openDayEntry) { dayEntryChooser }
         .sheet(item: $editEntry) { EntryEditor(date: $0.date, existing: $0, categoryHistory: categoryHistory) }
+        .sheet(item: $repeatEntry) { EntryEditor(date: defaultDate, repeatFrom: $0, categoryHistory: categoryHistory) }
         .sheet(isPresented: $addRule) { RuleEditor(initialKind: ruleKind, initialDate: ruleStart, categoryHistory: categoryHistory) }
         .sheet(item: $editingRule) { RuleEditor(existing: $0, categoryHistory: categoryHistory) }
         .sheet(isPresented: $showSettings, onDismiss: openSettingsDestination) { settings }
@@ -776,6 +779,7 @@ struct RootView: View {
 
     private var activity: some View {
         let current = monthly
+        let uncategorized = current.filter { $0.needsCategory }
         let categories = Set(current.map(\.category)).sorted()
         let filtered = current.filter { entry in
             (activityCategory.isEmpty || entry.category == activityCategory) &&
@@ -791,6 +795,18 @@ struct RootView: View {
             if activityMode {
                 upcomingCard
             } else {
+                if !uncategorized.isEmpty {
+                    Button { reviewingCategories = true } label: {
+                        EditorPanel(theme: theme) {
+                            HStack {
+                                Label("Categorize expenses (\(uncategorized.count))", systemImage: "tag")
+                                    .font(.subheadline.weight(.semibold))
+                                Spacer()
+                                Image(systemName: "chevron.right").foregroundStyle(theme.muted)
+                            }
+                        }
+                    }.buttonStyle(.plain)
+                }
                 card {
                     HStack {
                         metric("Income", totals.actualIncome, theme.positive)
@@ -816,12 +832,20 @@ struct RootView: View {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(filtered) { entry in
                             Button { editEntry = entry } label: { EntryRow(entry: entry) }.buttonStyle(.plain)
+                                .contextMenu {
+                                    Button("Repeat transaction", systemImage: "arrow.clockwise") {
+                                        repeatEntry = entry.value
+                                    }
+                                }
                             Divider()
                         }
                     }
                     .padding(14).background(theme.surface, in: RoundedRectangle(cornerRadius: 20))
                 }
             }
+        }
+        .sheet(isPresented: $reviewingCategories) {
+            CategoryReview(entries: uncategorized, categoryNames: categoryHistory[.expense] ?? [], theme: theme)
         }
     }
 
