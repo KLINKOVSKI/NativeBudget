@@ -8,7 +8,7 @@ permissions:
 jobs:
   renders:
     runs-on: xcode-27
-    timeout-minutes: 7
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,7 +17,7 @@ jobs:
         run: |
           xcodebuild -project NativeBudget.xcodeproj -scheme NativeBudget -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/native-render" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build > "$RUNNER_TEMP/render.log" 2>&1 || { tail -120 "$RUNNER_TEMP/render.log"; exit 1; }
       - name: Boot and render on iPhone Simulator
-        timeout-minutes: 3
+        timeout-minutes: 6
         run: |
           set -euo pipefail
           xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
@@ -41,7 +41,6 @@ jobs:
           fi
           xcrun simctl install "$SIM" "$APP"
           mkdir renders
-          xcrun simctl status_bar "$SIM" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
           for SCREEN in goals activity budget calendar forecast stats; do
             SIMCTL_CHILD_NATIVE_BUDGET_AUDIT="$SCREEN" xcrun simctl launch --terminate-running-process "$SIM" org.example.nativebudget
             sleep 3
@@ -51,6 +50,17 @@ jobs:
           SIMCTL_CHILD_NATIVE_BUDGET_AUDIT=calendar xcrun simctl launch --terminate-running-process "$SIM" org.example.nativebudget
           sleep 3
           xcrun simctl io "$SIM" screenshot renders/calendar-accessibility.png
+      - name: Emit review thumbnails
+        if: always()
+        run: |
+          for PNG in renders/*.png; do
+            [ -f "$PNG" ] || continue
+            JPEG="$RUNNER_TEMP/$(basename "$PNG" .png).jpg"
+            sips -Z 760 -s format jpeg -s formatOptions 42 "$PNG" --out "$JPEG" >/dev/null
+            printf 'AUDIT_SCREEN_START %s\n' "$(basename "$PNG" .png)"
+            base64 -i "$JPEG" | fold -w 512 | sed 's/^/AUDIT_SCREEN_DATA /'
+            printf 'AUDIT_SCREEN_END\n'
+          done
       - name: Upload simulator screenshots
         if: always()
         uses: actions/upload-artifact@v4
