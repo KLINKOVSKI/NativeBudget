@@ -8,12 +8,16 @@ permissions:
 jobs:
   renders:
     runs-on: xcode-27
-    timeout-minutes: 15
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Build and render SwiftUI on the smallest available iPhone
+      - name: Build SwiftUI for iPhone Simulator
+        run: |
+          xcodebuild -project NativeBudget.xcodeproj -scheme NativeBudget -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/native-render" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build > "$RUNNER_TEMP/render.log" 2>&1 || { tail -120 "$RUNNER_TEMP/render.log"; exit 1; }
+      - name: Boot and render on iPhone Simulator
+        timeout-minutes: 3
         run: |
           set -euo pipefail
           xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
@@ -23,10 +27,18 @@ jobs:
             exit 0
           fi
           xcrun simctl boot "$SIM" || true
-          xcodebuild -project NativeBudget.xcodeproj -scheme NativeBudget -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/native-render" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build > "$RUNNER_TEMP/render.log" 2>&1 || { tail -120 "$RUNNER_TEMP/render.log"; exit 1; }
           APP="$RUNNER_TEMP/native-render/Build/Products/Debug-iphonesimulator/NativeBudget.app"
           cp Tests/TemporaryDemo.json "$APP/TemporaryDemo.json"
-          xcrun simctl bootstatus "$SIM" -b
+          ready=0
+          for i in $(seq 1 15); do
+            if xcrun simctl spawn "$SIM" launchctl print system >/dev/null 2>&1; then ready=1; break; fi
+            sleep 3
+          done
+          if [ "$ready" != 1 ]; then
+            xcrun simctl list devices booted
+            echo "::error::iPhone Simulator could not start its services"
+            exit 1
+          fi
           xcrun simctl install "$SIM" "$APP"
           mkdir renders
           xcrun simctl status_bar "$SIM" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
@@ -40,8 +52,10 @@ jobs:
           sleep 3
           xcrun simctl io "$SIM" screenshot renders/calendar-accessibility.png
       - name: Upload simulator screenshots
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: NativeBudget-audit-renders
           path: renders/*.png
+          if-no-files-found: ignore
           retention-days: 3
