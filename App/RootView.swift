@@ -43,6 +43,19 @@ private struct ForecastPoint: Identifiable {
     let value: Int64
     var id: Date { date }
 }
+private struct CalendarDayActivity {
+    var recorded: [StoredEntry] = []
+    var scheduled: [WorkspaceOccurrence] = []
+
+    var recordedNet: Int64 {
+        recorded.reduce(0) { $0 + ($1.kindRaw == EntryKind.income.rawValue ? $1.cents : -$1.cents) }
+    }
+    var scheduledNet: Int64 {
+        scheduled.reduce(0) { $0 + ($1.kind == .income ? $1.cents : -$1.cents) }
+    }
+    var isEmpty: Bool { recorded.isEmpty && scheduled.isEmpty }
+}
+
 struct RootView: View {
     @Environment(\.modelContext) private var context
     @Query(sort: \StoredEntry.date, order: .reverse) private var entries: [StoredEntry]
@@ -60,6 +73,7 @@ struct RootView: View {
     @State private var entryDate = Date()
     @State private var entryKind = EntryKind.expense
     @State private var ruleKind = EntryKind.expense
+    @State private var ruleStart = Date()
     @State private var tab = 2
     @State private var budgetView = 1
     @State private var tracking = false
@@ -99,7 +113,6 @@ struct RootView: View {
     @State private var activityType = ""
     @State private var ringAngle: Double?
     @State private var forecastSelection: Date?
-    @State private var selectedOccurrence: WorkspaceOccurrence?
     @State private var selectedRing: String?
     private var theme: WorkspaceTheme { .named(themeName) }
     private var key: String { MonthlyPlan.key(month) }
@@ -133,9 +146,33 @@ struct RootView: View {
         }
     }
     private func persist(_ value: WorkspacePreferences) { do { preferencesData = try JSONEncoder().encode(value) } catch { message = error.localizedDescription } }
-    private func shift(_ amount: Int) { month = Calendar.current.date(byAdding: .month, value: amount, to: Calendar.current.dateInterval(of: .month, for: month)!.start) ?? month; selectedRing = nil; ringAngle = nil; forecastSelection = nil; activityCategory = "" }
+    private func selectPeriod(_ date: Date) {
+        month = date
+        selectedDay = defaultDate
+        selectedRing = nil
+        ringAngle = nil
+        forecastSelection = nil
+        activityCategory = ""
+    }
+    private func shift(_ amount: Int, by unit: Calendar.Component = .month) {
+        let calendar = Calendar.current
+        guard let first = calendar.dateInterval(of: .month, for: month)?.start,
+              let date = calendar.date(byAdding: unit, value: amount, to: first) else { return }
+        selectPeriod(date)
+    }
+    private func showToday() {
+        let today = Date()
+        let current = WorkspacePeriod(month: today, startDay: startDay)
+        let date = current.contains(today) ? today : (Calendar.current.date(byAdding: .day, value: -1, to: current.start) ?? today)
+        selectPeriod(date)
+        yearMode = false
+    }
     private func openAdd(_ date: Date, kind: EntryKind = .expense) { entryDate = date; entryKind = kind; adding = true }
-    private func openRule(_ kind: EntryKind = .expense) { ruleKind = kind; addRule = true }
+    private func openRule(_ kind: EntryKind = .expense, start: Date = Date()) {
+        ruleKind = kind
+        ruleStart = start
+        addRule = true
+    }
     private var defaultDate: Date { period.contains(Date()) ? Date() : period.start }
     var body: some View {
         VStack(spacing: 0) {
@@ -161,7 +198,7 @@ struct RootView: View {
         .sheet(isPresented: $adding) { EntryEditor(date: entryDate, initialKind: entryKind, categoryHistory: categoryHistory) }
         .sheet(isPresented: $choosingDayEntry, onDismiss: openDayEntry) { dayEntryChooser }
         .sheet(item: $editEntry) { EntryEditor(date: $0.date, existing: $0, categoryHistory: categoryHistory) }
-        .sheet(isPresented: $addRule) { RuleEditor(initialKind: ruleKind, categoryHistory: categoryHistory) }
+        .sheet(isPresented: $addRule) { RuleEditor(initialKind: ruleKind, initialDate: ruleStart, categoryHistory: categoryHistory) }
         .sheet(item: $editingRule) { RuleEditor(existing: $0, categoryHistory: categoryHistory) }
         .sheet(isPresented: $showSettings, onDismiss: openSettingsDestination) { settings }
         .sheet(isPresented: $showWallet) { walletImports }
@@ -191,16 +228,6 @@ struct RootView: View {
         .sensoryFeedback(.selection, trigger: tab) { _, _ in haptics }
         .sensoryFeedback(.selection, trigger: budgetView) { _, _ in haptics }
         .sensoryFeedback(.selection, trigger: tracking) { _, _ in haptics }
-        .confirmationDialog("Record scheduled payment?", isPresented: Binding(
-            get: { selectedOccurrence != nil }, set: { if !$0 { selectedOccurrence = nil } }
-        ), titleVisibility: .visible, presenting: selectedOccurrence) { item in
-            Button(item.kind == .income ? "Record income" : "Record payment") {
-                do { try BudgetStore.post(item, into: context) }
-                catch { message = error.localizedDescription }
-            }
-        } message: { item in
-            Text("\(item.name) · \(Money.format(item.cents))")
-        }
     }
     private var plainHeader: some View {
         HStack {
@@ -214,7 +241,7 @@ struct RootView: View {
     private var budgetHeader: some View {
         VStack(spacing: 12) {
             HStack(spacing: 8) {
-                monthControl(light: true)
+                if budgetView == 0 && yearMode { yearControl } else { monthControl(light: true) }
                 roundButton("gearshape") { showSettings = true }
             }
             HStack(spacing: 6) {
@@ -236,18 +263,30 @@ struct RootView: View {
             }
             .padding(4).background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
             .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.2)) }
-            Button { editingPeriod = true } label: {
-                Label(periodRange.formatted(.interval.day().month(.abbreviated)), systemImage: "chevron.down")
-                    .font(.caption.weight(.semibold)).padding(.horizontal, 13)
-                    .frame(minHeight: 34)
-                    .background(.white.opacity(0.13), in: Capsule())
+            if budgetView != 0 || !yearMode {
+                Button { editingPeriod = true } label: {
+                    Label(periodRange.formatted(.interval.day().month(.abbreviated)), systemImage: "chevron.down")
+                        .font(.caption.weight(.semibold)).padding(.horizontal, 13)
+                        .frame(minHeight: 34)
+                        .background(.white.opacity(0.13), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Change the budget period start day")
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("Change the budget period start day")
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 13)
         .background(LinearGradient(colors: [theme.header, theme.deep], startPoint: .topLeading, endPoint: .bottomTrailing))
+    }
+    private var yearControl: some View {
+        HStack {
+            Button { shift(-1, by: .year) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+                .accessibilityLabel("Previous year")
+            Text(month.formatted(.dateTime.year())).font(.system(.title2, design: .rounded, weight: .bold))
+                .frame(maxWidth: .infinity)
+            Button { shift(1, by: .year) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
+                .accessibilityLabel("Next year")
+        }.buttonStyle(.plain)
     }
     private var periodRange: Range<Date> {
         let inclusiveEnd = period.calendar.date(byAdding: .day, value: -1, to: period.end) ?? period.end
@@ -432,35 +471,77 @@ struct RootView: View {
         }
     }
     private var calendarView: some View {
-        VStack(alignment:.leading,spacing:14) {
-            EditorChoices(options: [(false, "Month"), (true, "Year")], selection: $yearMode, theme: theme)
+        VStack(alignment: .leading, spacing: 14) {
+            ViewThatFits(in: .horizontal) {
+                HStack { calendarMode; todayButton }
+                VStack(alignment: .trailing, spacing: 4) { calendarMode; todayButton }
+            }
             if yearMode { yearView } else {
-                card {
-                    HStack(spacing:5) { metric("Cash today",totals.net,theme.positive); metric("Upcoming",totals.upcoming,theme.negative); metric("Upcoming income",totals.upcomingIncome,theme.positive) }
-                    LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:3),count:7),spacing:5) {
-                        ForEach(Array(["M","T","W","T","F","S","S"].enumerated()),id:\.offset) { _, label in Text(label).font(.caption2.weight(.semibold)).foregroundStyle(theme.muted) }
-                        ForEach(0..<((Calendar.current.component(.weekday,from:period.start)+5)%7),id:\.self) { _ in Color.clear.frame(height:47) }
-                        ForEach(period.days,id:\.self) { day in calendarCell(day) }
-                    }
-                    Text("Recorded amounts and scheduled items • select a day").font(.caption2).foregroundStyle(theme.muted)
-                }
-                calendarDay
+                let activity = calendarActivity
+                calendarGrid(activity)
+                calendarDay(activity[period.calendar.startOfDay(for: selected)] ?? .init())
                 calendarSchedules
                 upcomingCard
             }
         }
     }
-    private var calendarDay: some View {
-        let recorded = monthly.filter { Calendar.current.isDate($0.date, inSameDayAs: selected) }
-        let scheduled = pending.filter { Calendar.current.isDate($0.date, inSameDayAs: selected) }
+
+    private var calendarMode: some View {
+        EditorChoices(options: [(false, "Month"), (true, "Year")], selection: $yearMode, theme: theme)
+    }
+
+    private var todayButton: some View {
+        Button(action: showToday) {
+            Text("Today").font(.subheadline.weight(.semibold)).padding(.horizontal, 12)
+                .frame(minHeight: 44)
+        }.buttonStyle(.plain).foregroundStyle(theme.gold)
+    }
+
+    private var calendarActivity: [Date: CalendarDayActivity] {
+        let calendar = period.calendar
+        var activity: [Date: CalendarDayActivity] = [:]
+        for entry in monthly {
+            activity[calendar.startOfDay(for: entry.date), default: .init()].recorded.append(entry)
+        }
+        for item in pending {
+            activity[calendar.startOfDay(for: item.date), default: .init()].scheduled.append(item)
+        }
+        return activity
+    }
+
+    private func calendarGrid(_ activity: [Date: CalendarDayActivity]) -> some View {
+        let calendar = period.calendar
+        let weekdays = calendar.veryShortStandaloneWeekdaySymbols
+        let leadingDays = (calendar.component(.weekday, from: period.start) + 5) % 7
         return card {
-            HStack {
-                Text(selected.formatted(.dateTime.weekday(.abbreviated).day().month(.wide)))
-                    .font(.headline)
-                Spacer()
-                if !recorded.isEmpty || !scheduled.isEmpty {
-                    Text(Money.format(dayNet(selected))).font(.subheadline.weight(.semibold))
+            HStack(spacing: 5) {
+                metric("Recorded net", totals.net, totals.net < 0 ? theme.negative : theme.positive)
+                metric("Upcoming", totals.upcoming, theme.negative)
+                metric("Upcoming income", totals.upcomingIncome, theme.positive)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 3), count: 7), spacing: 5) {
+                ForEach(0..<7) { offset in
+                    Text(weekdays[(offset + 1) % 7]).font(.caption2.weight(.semibold))
+                        .foregroundStyle(theme.muted).accessibilityHidden(true)
                 }
+                ForEach(0..<leadingDays, id: \.self) { _ in Color.clear.frame(height: 54).accessibilityHidden(true) }
+                ForEach(period.days, id: \.self) { day in
+                    calendarCell(day, activity: activity[day] ?? .init())
+                }
+            }
+            HStack(spacing: 14) {
+                Label("Recorded", systemImage: "checkmark.circle.fill").foregroundStyle(theme.muted)
+                Label("Scheduled", systemImage: "clock").foregroundStyle(theme.gold)
+            }.font(.caption)
+        }
+    }
+
+    private func calendarDay(_ activity: CalendarDayActivity) -> some View {
+        card {
+            Text(selected.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                .font(.headline).accessibilityAddTraits(.isHeader)
+            if activity.isEmpty {
+                Text("No activity for this day.").font(.subheadline).foregroundStyle(theme.muted)
             }
             Button { choosingDayEntry = true } label: {
                 Label("Add a transaction", systemImage: "plus")
@@ -468,11 +549,25 @@ struct RootView: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(13)
                     .background(theme.background, in: RoundedRectangle(cornerRadius: 12))
             }.buttonStyle(.plain)
-            ForEach(recorded) { entry in
-                Button { editEntry = entry } label: { EntryRow(entry: entry) }.buttonStyle(.plain)
+            if !activity.recorded.isEmpty {
+                calendarDayTotal("Recorded net", cents: activity.recordedNet, icon: "checkmark.circle.fill")
+                ForEach(activity.recorded) { entry in
+                    Button { editEntry = entry } label: { EntryRow(entry: entry) }.buttonStyle(.plain)
+                }
             }
-            ForEach(scheduled) { occurrenceRow($0) }
+            if !activity.scheduled.isEmpty {
+                calendarDayTotal("Scheduled net", cents: activity.scheduledNet, icon: "clock")
+                ForEach(activity.scheduled) { occurrenceRow($0) }
+            }
         }
+    }
+
+    private func calendarDayTotal(_ title: String, cents: Int64, icon: String) -> some View {
+        LabeledContent {
+            Text(Money.format(cents)).foregroundStyle(cents < 0 ? theme.negative : theme.positive)
+        } label: {
+            Label(title, systemImage: icon).foregroundStyle(theme.muted)
+        }.font(.subheadline.weight(.semibold))
     }
 
     private var dayEntryChooser: some View {
@@ -511,6 +606,12 @@ struct RootView: View {
             Divider()
             recurringRuleSection(.income, title: "Recurring income", addTitle: "Add recurring income",
                                  icon: "arrow.down.left.circle")
+            Divider()
+            recurringRuleSection(.savings, title: "Recurring savings", addTitle: "Add recurring savings",
+                                 icon: "banknote")
+            Divider()
+            recurringRuleSection(.investment, title: "Recurring investments", addTitle: "Add recurring investment",
+                                 icon: "chart.line.uptrend.xyaxis")
         }
     }
 
@@ -521,7 +622,7 @@ struct RootView: View {
                     recurringRuleRow(rule)
                     Divider()
                 }
-                Button { openRule(kind) } label: { Label(addTitle, systemImage: "plus") }
+                Button { openRule(kind, start: selected) } label: { Label(addTitle, systemImage: "plus") }
                     .font(.subheadline.weight(.semibold))
             }.padding(.top, 9)
         } label: {
@@ -534,7 +635,7 @@ struct RootView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(rule.name).font(.subheadline.weight(.semibold))
-                    Text(rule.pattern.active ? rule.pattern.frequency.title : "Paused")
+                    Text(rule.pattern.active ? "\(rule.pattern.frequency.title) · \(rule.category)" : "Paused · \(rule.category)")
                         .font(.caption).foregroundStyle(theme.muted)
                 }
                 Spacer()
@@ -543,13 +644,75 @@ struct RootView: View {
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(theme.muted)
             }.padding(.vertical, 4)
         }.buttonStyle(.plain)
+            .contextMenu {
+                Button(rule.pattern.active ? "Pause schedule" : "Resume schedule") { toggleSchedule(rule) }
+            }
     }
-    private func dayNet(_ day: Date) -> Int64 { monthly.filter { Calendar.current.isDate($0.date,inSameDayAs:day) }.reduce(0) { $0 + ($1.kindRaw == "income" ? $1.cents : -$1.cents) } + pending.filter { Calendar.current.isDate($0.date,inSameDayAs:day) }.reduce(0) { $0 + ($1.kind == .income ? $1.cents : -$1.cents) } }
-    private func calendarCell(_ day: Date) -> some View {
-        let amount = dayNet(day); let active = Calendar.current.isDate(day,inSameDayAs:selected)
-        return Button { selectedDay = day } label: { VStack(spacing:3) { Text("\(Calendar.current.component(.day,from:day))").font(.caption.weight(.semibold)); if amount != 0 { Text(Money.format(amount)).font(.system(size:9,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.45).foregroundStyle(amount < 0 ? theme.negative : theme.positive) } }.frame(maxWidth:.infinity).frame(height:47).background(active ? theme.gold.opacity(0.18) : theme.background,in:RoundedRectangle(cornerRadius:8)).overlay(RoundedRectangle(cornerRadius:8).strokeBorder(active ? theme.gold : Color.clear)) }.buttonStyle(.plain)
+
+    private func toggleSchedule(_ rule: RecurringRule) {
+        var pattern = rule.pattern
+        pattern.active.toggle()
+        do {
+            rule.patternData = try JSONEncoder().encode(pattern)
+            save()
+        } catch { message = error.localizedDescription }
     }
-    private var yearView: some View { card { Text(month.formatted(.dateTime.year())).font(.headline); ForEach(1...12,id:\.self) { m in let date = Calendar.current.date(from:DateComponents(year:Calendar.current.component(.year,from:month),month:m,day:1))!; let w = WorkspacePeriod(month:date,startDay:startDay); let rows = entries.filter { w.contains($0.date) }; let net = rows.reduce(Int64(0)) { $0 + ($1.kindRaw == "income" ? $1.cents : -$1.cents) }; Button { month = date; yearMode = false } label: { HStack { Text(date.formatted(.dateTime.month(.wide))); Spacer(); Text(Money.format(net)).bold().foregroundStyle(net < 0 ? theme.negative : theme.positive); Image(systemName:"chevron.right").font(.caption) } }.buttonStyle(.plain); Divider() } } }
+
+    private func calendarCell(_ day: Date, activity: CalendarDayActivity) -> some View {
+        let calendar = period.calendar
+        let active = calendar.isDate(day, inSameDayAs: selected)
+        let today = calendar.isDateInToday(day)
+        let net = activity.recordedNet + activity.scheduledNet
+        return Button { selectedDay = day } label: {
+            VStack(spacing: 2) {
+                Text(day.formatted(.dateTime.day())).font(.caption.weight(today ? .heavy : .semibold))
+                    .foregroundStyle(today ? theme.gold : theme.ink)
+                if !activity.isEmpty {
+                    HStack(spacing: 3) {
+                        if !activity.recorded.isEmpty { Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.muted) }
+                        if !activity.scheduled.isEmpty { Image(systemName: "clock").foregroundStyle(theme.gold) }
+                    }.font(.caption2)
+                    Text(Money.format(net)).font(.system(size: 9, weight: .semibold))
+                        .lineLimit(1).minimumScaleFactor(0.55)
+                        .foregroundStyle(net < 0 ? theme.negative : theme.positive)
+                }
+            }
+            .frame(maxWidth: .infinity).frame(minHeight: 54)
+            .background(active ? theme.gold.opacity(0.18) : theme.background, in: RoundedRectangle(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(active ? theme.gold : .clear) }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).day().month(.wide).year()))
+        .accessibilityValue(activity.isEmpty ? "No activity" :
+            "Recorded \(Money.format(activity.recordedNet)), scheduled \(Money.format(activity.scheduledNet))")
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private var yearView: some View {
+        card {
+            Text("Recorded net by period").font(.headline).accessibilityAddTraits(.isHeader)
+            ForEach(1...12, id: \.self) { index in
+                let calendar = period.calendar
+                if let date = calendar.date(from: DateComponents(year: calendar.component(.year, from: month), month: index, day: 1)) {
+                    let window = WorkspacePeriod(month: date, startDay: startDay)
+                    let rows = entries.filter { window.contains($0.date) }
+                    let net = CalendarDayActivity(recorded: rows).recordedNet
+                    Button {
+                        selectPeriod(date)
+                        yearMode = false
+                    } label: {
+                        HStack {
+                            Text(date.formatted(.dateTime.month(.wide)))
+                            Spacer()
+                            Text(Money.format(net)).bold().foregroundStyle(net < 0 ? theme.negative : theme.positive)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(theme.muted)
+                        }.frame(minHeight: 44)
+                    }.buttonStyle(.plain)
+                    if index < 12 { Divider() }
+                }
+            }
+        }
+    }
     private var forecastPoints: [ForecastPoint] {
         let calendar = Calendar.current
         var amounts: [Date: Int64] = [:]
@@ -575,7 +738,7 @@ struct RootView: View {
             card {
                 Text("Cash forecast").font(.headline)
                 HStack(spacing: 5) {
-                    metric("Cash today", actual, theme.positive)
+                    metric("Recorded net", actual, actual < 0 ? theme.negative : theme.positive)
                     metric("End of period", end, theme.positive)
                     metric("Change", end - actual, theme.muted)
                 }
@@ -606,18 +769,9 @@ struct RootView: View {
     }
 
     private func occurrenceRow(_ item: WorkspaceOccurrence) -> some View {
-        Button { selectedOccurrence = item } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.name).font(.subheadline.weight(.semibold))
-                    Text(item.date.formatted(.dateTime.day().month(.abbreviated)))
-                        .font(.caption).foregroundStyle(theme.muted)
-                }
-                Spacer()
-                Text(Money.format(item.cents)).bold().foregroundStyle(item.kind == .income ? theme.positive : theme.negative)
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(theme.muted)
-            }.padding(.vertical, 7)
-        }.buttonStyle(.plain)
+        ScheduledOccurrenceRow(item: item, theme: theme, categoryHistory: { categoryHistory }) {
+            rules.first { $0.occurrence(on: item.date, calendar: period.calendar)?.id == item.id }
+        }
     }
 
     private var activity: some View {
