@@ -2,6 +2,15 @@
 
 Reference: Finance PWA v4.1. Target: native SwiftUI on iPhone, Xcode 27 Actions with unsigned IPA, Windows/Sideloadly, offline use. Keep financial data and signing material outside this public repository.
 
+## Visual and interaction references
+
+The user's Kakeibo screen recordings in the chats “NativeBudget Update” and “Recreate Kakeibo iOS App” are the primary design reference. Keep NativeBudget's own artwork and palette. Prefer direct controls inside the relevant card over generic settings menus. Preserve quick entry for routine transactions. These observations describe target behavior, including work still pending.
+
+- Dec 9, 11:20:20 PM, 00:15–00:38. Budget shows category icons around the ring and a percentage in the center. Tracking puts the remaining amount in the center, with recorded, upcoming and remaining amounts below. Forecast marks today on the chart. The same clip shows Stats and Projection at 00:45–00:52.
+- Dec 10, 2:05:39 AM, 00:08–00:15. The Calendar header collapses to the month on scroll. Selecting a day reveals its net, an add action and icon-led transactions inline. Recurring actions sit below the day details.
+- Dec 10, 2:00:05 AM, 00:01–00:10. Categories form a scrollable three-column grid with colored icons, a selected checkmark and a persistent bottom action.
+- Dec 10, 2:00:58 AM, 00:04–00:28. Starting a recurring expense from Groceries carries the category forward. Frequency choices lead to a month and day grid, optional date bounds and a confirmation showing when the first payment is due.
+
 ## Architecture
 
 - `App/` contains the four SwiftUI tabs and native editors. `Shared/BudgetCore.swift`, `FinanceBackup.swift` and `SchedulePattern.swift` are Foundation-only and run in the CI test executable.
