@@ -2,6 +2,8 @@ import SwiftUI
 import SwiftData
 
 struct RuleEditor: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var dayIndicator
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @AppStorage("workspaceTheme") private var themeName = "Cream"
@@ -161,7 +163,7 @@ struct RuleEditor: View {
 
     private func move(to next: Int) {
         error = nil
-        withAnimation(.easeInOut(duration: 0.2)) { step = next }
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) { step = next }
     }
 
     private func advance() {
@@ -198,11 +200,14 @@ struct RuleEditor: View {
             Text("Day of month").font(.subheadline.bold())
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 5) {
                 ForEach(1...31, id: \.self) { number in
-                    Button { day = number } label: {
+                    Button { withAnimation(reduceMotion ? nil : .snappy(duration: 0.26)) { day = number } } label: {
                         Text(String(number)).font(.subheadline.bold()).minimumScaleFactor(0.6)
                             .frame(maxWidth: .infinity, minHeight: 40)
                             .foregroundStyle(day == number ? Color.white : theme.ink)
-                            .background(day == number ? theme.deep : theme.background, in: Circle())
+                            .background {
+                                Circle().fill(theme.background)
+                                SlidingHighlight(active: day == number, namespace: dayIndicator, color: theme.deep)
+                            }
                     }.buttonStyle(.plain).accessibilityAddTraits(day == number ? .isSelected : [])
                 }
             }

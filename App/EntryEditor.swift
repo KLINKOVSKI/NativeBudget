@@ -428,7 +428,38 @@ struct QuickCategories: View {
     }
 }
 
+/// Use the same short response for tabs, editors and local mode switches.
+struct BudgetPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
+            .opacity(configuration.isPressed ? 0.76 : 1)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: configuration.isPressed)
+    }
+}
+
+struct SlidingHighlight: View {
+    let active: Bool
+    let namespace: Namespace.ID
+    let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if active {
+            if reduceMotion {
+                Capsule().fill(color)
+            } else {
+                Capsule().fill(color)
+                    .matchedGeometryEffect(id: "highlight", in: namespace)
+            }
+        }
+    }
+}
+
 struct EditorPage<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: String
     let theme: WorkspaceTheme
     var progress: (current: Int, total: Int)? = nil
@@ -463,13 +494,14 @@ struct EditorPage<Content: View>: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .id(title)
+            .transition(reduceMotion ? .identity : .push(from: back == nil ? .leading : .trailing))
             Button(action: action) {
                 Text(actionTitle).font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 50)
                     .foregroundStyle(.white)
                     .background(theme.deep, in: RoundedRectangle(cornerRadius: 16))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(BudgetPressStyle())
             .padding(.horizontal, 18).padding(.vertical, 10)
             .frame(maxWidth: 615)
         }
@@ -500,6 +532,8 @@ struct EditorPanel<Content: View>: View {
 }
 
 struct EditorChoices<Value: Hashable>: View {
+    @Namespace private var highlight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let options: [(Value, String)]
     @Binding var selection: Value
     let theme: WorkspaceTheme
@@ -510,11 +544,12 @@ struct EditorChoices<Value: Hashable>: View {
                 let (value, title) = options[index]
                 let selected = selection == value
                 Button {
-                    withAnimation(.easeInOut(duration: 0.18)) { selection = value }
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { selection = value }
                 } label: {
                     Text(title).font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 42)
-                        .background(selected ? theme.surface : Color.clear, in: RoundedRectangle(cornerRadius: 11))
+                        .contentShape(Rectangle())
+                        .background { SlidingHighlight(active: selected, namespace: highlight, color: theme.surface) }
                         .foregroundStyle(selected ? theme.ink : theme.muted)
                 }.buttonStyle(.plain)
                     .accessibilityAddTraits(selected ? .isSelected : [])
