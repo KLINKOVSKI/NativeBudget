@@ -28,6 +28,36 @@ import Foundation
         precondition(legacy[2].merchant == "Cafe, Central")
         let tsv = try CSVImport.parse("Date\tMerchant\tAmount\tCard\n2020-12-10\tShop\t5\tExample Card")
         precondition(tsv.first?.cents == 500)
+        let formats = "Date;Merchant;Amount;Card\n10-12-2020 8:15 AM;Shop;1.234,56 EUR;Card\n10.12.2020, 14:30;Shop;1 234,56 €;Card\n2020/12/10 at 12:00;Shop;1,234.56;Card\n2020-12-10;Shop;0;Card"
+        let formatted = try CSVImport.parse(formats)
+        precondition(formatted.map(\.cents) == [123456,123456,123456,0])
+        let decoded = try CSVImport.decode(formats.data(using: .utf16)!)
+        precondition(decoded == formats)
+        let noHeader = try CSVImport.parse("2020-12-10,Shop,5,Card")
+        precondition(noHeader.count == 1 && noHeader[0].cents == 500)
+        do { _ = try CSVImport.parse("Date,Merchant,Amount,Card\n2020-12-10,Shop,bad,Card"); fatalError("Accepted invalid amount") }
+        catch { precondition(error.localizedDescription == "Invalid EUR amount at row 2.") }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let january = calendar.date(from: DateComponents(year: 2024, month: 1, day: 1))!
+        let window = WorkspacePeriod(month: january, startDay: 31, calendar: calendar)
+        precondition(calendar.component(.day, from: window.start) == 31)
+        precondition(calendar.component(.day, from: window.end) == 29)
+        precondition(window.days.count == 29 && !window.contains(window.end))
+        let group = WorkspaceGroup(name: "Example group", kind: .expense, categories: ["Food"], colorIndex: 1, targets: ["2024-1": 15000])
+        let savings = WorkspaceGroup(name: "Reserve", kind: .savings, categories: ["Reserve"], colorIndex: 5, targets: ["2024-1": 10000])
+        let recorded = LedgerEntry(date: january, merchant: "Example purchase", cents: 2000, category: "Food", kind: .expense)
+        let scheduled = WorkspaceOccurrence(id: "example", date: january, name: "Example scheduled", category: "Food", kind: .expense, cents: 16000)
+        let initial = WorkspaceTotals(entries: [recorded], pending: [scheduled], groups: [group, savings], income: 100000, key: "2024-1")
+        precondition(initial.plannedExpenses == 16000 && initial.plannedSavings == 10000 && initial.unallocated == 74000 && initial.remaining == 82000)
+        let posted = LedgerEntry(id: "example", date: january, merchant: "Example scheduled", cents: 16000, category: "Food", kind: .expense, source: "recurring")
+        let settled = WorkspaceTotals(entries: [recorded, posted], pending: [], groups: [group, savings], income: 100000, key: "2024-1")
+        precondition(settled.plannedExpenses == initial.plannedExpenses && settled.remaining == initial.remaining && settled.upcoming == 0)
+        let uncategorized = LedgerEntry(date: january, merchant: "Example other", cents: 500, category: "Other", kind: .expense)
+        let more = WorkspaceTotals(entries: [recorded, posted, uncategorized], pending: [], groups: [group, savings], income: 100000, key: "2024-1")
+        precondition(more.actualExpenses == 18500 && more.rows.count == 3)
+        print("PASS: custom period boundaries, group allocation, scheduled commitments and settlement reconciliation")
+        print("PASS: grouped currency, narrow spaces, date variants, UTF-16, headerless CSV and field diagnostics")
         print("PASS: CSV quoting, stable identifiers, repeated identical purchases, append detection, monthly totals, decimal precision, invalid input and currency rejection")
     }
 }
