@@ -24,7 +24,7 @@ Observed in Kakeibo on the emulator with a test ledger. These are reference beha
 
 ## Architecture
 
-- `App/` contains the four SwiftUI tabs and native editors. `Shared/BudgetCore.swift`, `FinanceBackup.swift` and `SchedulePattern.swift` are Foundation-only and run in the CI test executable.
+- `App/` contains the five SwiftUI tabs and native editors. `Shared/BudgetCore.swift`, `FinanceBackup.swift` and `SchedulePattern.swift` are Foundation-only and run in the CI test executable.
 - SwiftData keeps the ledger, exclusions, recurrence and source backup in the existing `Budget.store`. The app and payment intent use the App Group when available and fall back to private Application Support. The widget opens shared storage only. Do not change bundle, team or group identifiers during an install without testing migration.
 - CSV import keeps signed source rows and occurrence-count IDs. Native edits stay on materialized entries. The original CSV is archived for reset and interoperable export. Legacy IDs are checked to keep old edits and exclusions from duplicating purchases.
 - JSON import merges ledger records without overwriting existing native transactions and loads the backup's planning and appearance settings. Export preserves PWA state fields and reflects native ledger, planning and schedule edits in the PWA envelope. Selected-file data is processed locally.
@@ -38,7 +38,7 @@ Observed in Kakeibo on the emulator with a test ledger. These are reference beha
 | Budget and Tracking | Custom period chooser, refreshed header and tab bar, salary schedule, allowance, group targets and icons, searchable group manager with a visual group editor, settlement and ring breakdown. | Verify compact header, allocation editor and group drilldowns on device. |
 | Calendar and Forecast | Month/year navigation, Today, recorded and scheduled markers and legend, selected-day totals, cumulative net and date selection. | Large text can truncate the header and controls. Verify on device. |
 | Recurrence | Two-step editor with recent merchant and category suggestions. Calendar supports all four types, occurrence details, editing, pause and recording. | Dedicated transfer schedules and on-device verification. |
-| Activity | Single-screen entry, optional details, four Kakeibo category shortcuts, repeat from History, merchant suggestions and bulk categorization within the selected period. Search, filters, merchant rules, split editing, reset and exclusion. | Trip linking during entry, split-aware filters and on-device testing of the new editor and review sheet. |
+| Activity | Amount-first entry, merchant suggestions, category grid, optional account and details, repeat from History, merchant suggestions and bulk categorization within the selected period. Search, filters, merchant rules, split editing, reset and exclusion. | Trip linking during entry and on-device testing of the new editor and review sheet. |
 | Goals and stats | Goals, wishlist, reimbursements, loans, projections, trip date/tag tracking, category, merchant, weekly and monthly views | Match detailed PWA goal and reporting interactions. Hierarchical Sankey still uses the existing simplified native diagram. |
 | Appearance and icon | Original wallet art, asset metadata, theme settings, native haptics, ring and forecast interaction | Rendered SwiftUI comparison across orientations and Dynamic Type. |
 | Apple Pay | Preconfigured Record Budget Payment action, in-app setup for iOS 27 and earlier, optional card/date/ID, local EUR ledger with merchant rules, and CSV import. | Verify discovery in the Sideloadly build, the Wallet trigger on a real tap and card/amount values. A shareable iOS 27 automation template needs to be authored and exported from Shortcuts after the action is available. No deduplication across the two ingestion routes. FinanceKit requires an approved entitlement and eligible App Store distribution. |
@@ -64,7 +64,16 @@ Observed in Kakeibo on the emulator with a test ledger. These are reference beha
 - Budget and Stats rings sweep in. Budget group icons are placed around the ring with overlapping icons omitted and all groups retained in the chip row. Forecast and Stats bars animate on entry. Drag across the bars or projection curve to read individual values.
 - Reduce Motion skips custom sliding, scaling and chart entrances. On iPhone verify direction changes, scrolling and chart selection, larger text, and returning from sheets with Reduce Motion both on and off. No amount, recurrence or persistence changes in this UI pass.
 
+## December 13 reference pass
+
+- Wealth, Goals, Activity, Budget and Stats follow the Android walkthrough. Wealth opens first. Enter a starting balance for the first day of the selected month. Everyday and Credit make up cash. Savings, investments, property and loans also count toward net worth. Enter debt as negative.
+- Account assignments are optional on new, edited and confirmed recurring transactions. Unassigned purchases affect spending only. Transfers change balances without adding spending. Account and transfer rows use the existing backup document. The optional nativeType and nativeNetWorth fields support account groups and linked goals.
+- Goals, loans and projections are inline. Activity has cash tiles, three quick actions, and filtered totals that count only the selected split. Initial monthly setup has a live remaining ring. Calendar and Forecast use cash when available. Stats offers seven days, a period, a year or all transactions.
+- Still pending on iPhone are gesture timing, keyboard and VoiceOver checks, backup round trips with real data and compact layouts. The chart artwork and onboarding are native interpretations. Transfer history editing, recurring transfers, pay-later and trip assignment during entry remain gaps. Forecast assumes pending items affect cash until recorded. Check assigned and unassigned confirmations separately.
+
 ## Verification
+
+- [Interactive charts and navigation build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49017854552) passed core tests, Xcode compilation and unsigned IPA packaging. Verified the artifact checksum and both app and widget binaries. The motion and layout still need iPhone testing.
 
 - [December 12 spending and setup build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49016830461) passed the Foundation tests and Xcode 27.1 unsigned app and widget build. The verified ZIP contained the IPA with both executables. New checks cover the spending limit, scheduled settlement, income independence, refunds, split categories and first-use suggestions. Sideloading and iPhone interaction tests remain pending.
 

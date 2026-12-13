@@ -62,6 +62,10 @@ struct PlanningView: View {
     @Environment(\.dismiss) private var dismiss
     @Query private var ledger: [StoredEntry]
     let section: PlanningSection
+    var embedded = false
+    var netWorth: Int64? = nil
+    var monthlySurplus: Int64? = nil
+    @State private var managing = false
     @State private var rows: [[String: Any]] = []
     @State private var draft: Draft?
     @State private var error: String?
@@ -80,44 +84,86 @@ struct PlanningView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Group {
+        Group {
+            if embedded {
                 if section == .projection { projection }
-                else {
-                    List {
-                        ForEach(rows.indices, id: \.self) { index in
-                            Button { draft = Draft(row: rows[index], index: index) } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(rows[index][section.titleKey] as? String ?? section.rawValue).font(.headline)
-                                    summary(rows[index])
+                else { goalCards }
+            } else {
+                NavigationStack {
+                    Group {
+                        if section == .projection { projection }
+                        else {
+                            List {
+                                ForEach(rows.indices, id: \.self) { index in
+                                    Button { draft = Draft(row: rows[index], index: index) } label: {
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            Text(rows[index][section.titleKey] as? String ?? section.rawValue).font(.headline)
+                                            summary(rows[index])
+                                        }
+                                    }.foregroundStyle(.primary)
                                 }
-                            }.foregroundStyle(.primary)
-                        }
-                        .onDelete { offsets in
-                            var updated = rows
-                            updated.remove(atOffsets: offsets)
-                            save(updated)
-                        }
-                        Button("Add item", systemImage: "plus") {
-                            draft = Draft(row: ["id": UUID().uuidString], index: nil)
+                                .onDelete { offsets in
+                                    var updated = rows
+                                    updated.remove(atOffsets: offsets)
+                                    save(updated)
+                                }
+                                Button("Add item", systemImage: "plus") {
+                                    draft = Draft(row: ["id": UUID().uuidString], index: nil)
+                                }
+                            }
                         }
                     }
+                    .navigationTitle(section.rawValue)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
                 }
             }
-            .navigationTitle(section.rawValue)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .task { load() }
-            .sheet(item: $draft) { selected in
-                PlanningEditor(section: section, record: selected.row) { updated in
-                    var result = rows
-                    if let index = selected.index { result[index] = updated }
-                    else { result.append(updated) }
-                    save(result)
-                }
+        }
+        .sheet(isPresented: $managing, onDismiss: load) {
+            PlanningView(section: section, netWorth: netWorth)
+        }
+        .task { load() }
+        .sheet(item: $draft) { selected in
+            PlanningEditor(section: section, record: selected.row) { updated in
+                var result = rows
+                if let index = selected.index { result[index] = updated }
+                else { result.append(updated) }
+                save(result)
             }
-            .alert(section.rawValue, isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-                Button("OK", role: .cancel) { error = nil }
-            } message: { Text(error ?? "") }
+        }
+        .alert(section.rawValue, isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK", role: .cancel) { error = nil }
+        } message: { Text(error ?? "") }
+    }
+
+    private var goalCards: some View {
+        let theme = WorkspaceTheme.named(projectionTheme)
+        return VStack(spacing: 14) {
+            ForEach(rows.indices, id: \.self) { index in
+                Button { draft = Draft(row: rows[index], index: index) } label: {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Image(systemName: section == .loans ? "building.columns.fill" : "mountain.2.fill")
+                                .font(.title).foregroundStyle(theme.gold)
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(theme.muted)
+                        }
+                        Text(rows[index][section.titleKey] as? String ?? section.rawValue).font(.title2.bold())
+                        summary(rows[index])
+                    }
+                    .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(LinearGradient(colors: [theme.gold.opacity(0.14), theme.surface],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                                in: RoundedRectangle(cornerRadius: 24))
+                }.buttonStyle(BudgetPressStyle())
+            }
+            Button {
+                draft = Draft(row: ["id": UUID().uuidString], index: nil)
+            } label: {
+                Label(section == .loans ? "Add a loan" : "Add a goal", systemImage: "plus.circle.fill")
+                    .font(.headline).frame(maxWidth: .infinity, minHeight: 52)
+                    .foregroundStyle(.white).background(theme.deep, in: Capsule())
+            }
+            if !rows.isEmpty { Button("Manage " + section.rawValue.lowercased()) { managing = true } }
         }
     }
 
@@ -125,7 +171,9 @@ struct PlanningView: View {
         let amount: (String) -> Double = { FinanceBackup.number(row[$0]) ?? 0 }
         switch section {
         case .goals:
-            progress(amount("balance"), target: amount("target"))
+            let linked = row["nativeNetWorth"] as? Bool == true
+            progress(linked ? Double(netWorth ?? 0) / 100 : amount("balance"), target: amount("target"))
+            if linked { Label("Net worth", systemImage: "link").font(.caption) }
             Text("\(euro(amount("monthly"))) monthly contribution").font(.caption).foregroundStyle(.secondary)
         case .wishlist:
             progress(amount("saved"), target: amount("price"))
@@ -197,7 +245,7 @@ struct PlanningView: View {
         let values = PlanningMath.projection(initial: start, monthly: monthly, annualPercent: annual, years: years)
         let total = values.last ?? start
         let capital = start + monthly * Double(years * 12)
-        return Form {
+        return VStack(alignment: .leading, spacing: 14) {
             Picker("Horizon", selection: $years) {
                 ForEach([10, 20, 30], id: \.self) { Text("\($0) years").tag($0) }
             }.pickerStyle(.segmented).onChange(of: years) { _, _ in selectedYear = nil }
@@ -228,9 +276,10 @@ struct PlanningView: View {
     private func resetProjection() {
         do {
             let backup = try BudgetStore.currentBackup(context)
-            initial = String(backup.projectionStartingCapital())
+            initial = String(netWorth.map { Double($0) / 100 } ?? backup.projectionStartingCapital())
             let goals = backup.state["goals"] as? [[String: Any]] ?? []
             contribution = String(goals.reduce(0.0) { $0 + (FinanceBackup.number($1["monthly"]) ?? 0) })
+            if let monthlySurplus { contribution = String(Double(max(0, monthlySurplus)) / 100) }
             rate = "4"
         } catch { self.error = error.localizedDescription }
     }
@@ -269,6 +318,10 @@ private struct PlanningEditor: View {
     var body: some View {
         NavigationStack {
             Form {
+                if section == .goals {
+                    Toggle("Track my net worth", isOn: Binding(get: { record["nativeNetWorth"] as? Bool ?? false },
+                                                               set: { record["nativeNetWorth"] = $0 }))
+                }
                 ForEach(section.fields) { field in
                     switch field.type {
                     case .text, .number:
@@ -308,5 +361,210 @@ private struct PlanningEditor: View {
                 }
             }
         }
+    }
+}
+
+enum AccountAction: Identifiable {
+    case add, edit(AccountBook.Account), transfer
+    var id: String {
+        switch self {
+        case .add: return "add"
+        case .edit(let account): return "edit-" + account.id
+        case .transfer: return "transfer"
+        }
+    }
+}
+
+struct AccountCards: View {
+    let book: AccountBook
+    let theme: WorkspaceTheme
+    var cashOnly = false
+    let open: (AccountAction) -> Void
+
+    var body: some View {
+        let today = FinanceBackup.dateKey(Date())
+        LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 10) {
+            ForEach(book.accounts.filter { !cashOnly || $0.cash }) { account in
+                Button { open(.edit(account)) } label: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label(account.type, systemImage: account.cash ? "creditcard.fill" : "building.columns.fill")
+                            .font(.caption.bold()).foregroundStyle(theme.gold)
+                        Text(account.name).font(.subheadline).lineLimit(1)
+                        Text(Money.format(book.balance(account, through: today)))
+                            .font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
+                    }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 20))
+                }.buttonStyle(BudgetPressStyle())
+            }
+            Button { open(.add) } label: {
+                Label("Add account", systemImage: "plus.circle")
+                    .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 94)
+                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(theme.gold.opacity(0.6), style: StrokeStyle(dash: [5])))
+            }
+        }
+    }
+}
+
+struct WealthPage: View {
+    let book: AccountBook
+    let theme: WorkspaceTheme
+    let open: (AccountAction) -> Void
+    @State private var range = "1M"
+    @State private var grouped = true
+    @State private var selected: Date?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var start: Date {
+        let now = Date()
+        let calendar = Calendar.current
+        switch range {
+        case "All": return book.accounts.compactMap { CSVImport.walletDate($0.start + "-01") }.min() ?? now
+        case "YTD": return calendar.dateInterval(of: .year, for: now)?.start ?? now
+        default: return calendar.date(byAdding: range == "1M" ? .month : .year, value: -1, to: now) ?? now
+        }
+    }
+
+    private var allocation: [CategoryTotal] {
+        let today = FinanceBackup.dateKey(Date())
+        var amounts: [String: Int64] = [:]
+        for account in book.accounts {
+            amounts[grouped ? account.type : account.name, default: 0] += book.balance(account, through: today)
+        }
+        return amounts.map { CategoryTotal(name: $0.key, cents: $0.value) }.sorted { $0.cents > $1.cents }
+    }
+
+    var body: some View {
+        let points = book.history(since: start)
+        VStack(alignment: .leading, spacing: 16) {
+            EditorPanel(theme: theme) {
+                Picker("Period", selection: $range) {
+                    ForEach(["1M", "YTD", "1Y", "All"], id: \.self) { Text($0) }
+                }.pickerStyle(.segmented).onChange(of: range) { _, _ in selected = nil }
+                if book.accounts.isEmpty {
+                    ContentUnavailableView("Track your net worth", systemImage: "chart.line.uptrend.xyaxis",
+                                           description: Text("Add a balance to start your chart."))
+                } else {
+                    if let selected {
+                        LabeledContent(selected.formatted(date: .abbreviated, time: .omitted),
+                                       value: Money.format(book.total(on: selected)))
+                    }
+                    Chart {
+                        ForEach(points, id: \.date) { point in
+                            AreaMark(x: .value("Date", point.date), y: .value("Balance", point.cents))
+                                .interpolationMethod(.stepEnd)
+                                .foregroundStyle(LinearGradient(colors: [theme.gold.opacity(0.25), .clear],
+                                                                 startPoint: .top, endPoint: .bottom))
+                            LineMark(x: .value("Date", point.date), y: .value("Balance", point.cents))
+                                .interpolationMethod(.stepEnd).foregroundStyle(theme.gold)
+                        }
+                        if let selected { RuleMark(x: .value("Date", selected)).foregroundStyle(theme.muted) }
+                    }
+                    .chartYAxis(.hidden).chartXSelection(value: $selected).frame(height: 185)
+                    .animation(reduceMotion ? nil : .smooth, value: range)
+                }
+            }
+            Text("Accounts").font(.title3.bold())
+            AccountCards(book: book, theme: theme, open: open)
+            if !book.accounts.isEmpty {
+                EditorPanel(theme: theme) {
+                    Text("Allocation").font(.headline)
+                    Picker("Allocation", selection: $grouped) {
+                        Text("By group").tag(true)
+                        Text("By account").tag(false)
+                    }.pickerStyle(.segmented)
+                    let parts = allocation
+                    let largest = parts.map { abs($0.cents) }.max() ?? 0
+                    ForEach(parts) { part in
+                        LabeledContent(part.name, value: Money.format(part.cents))
+                        ProgressView(value: Double(abs(part.cents)), total: Double(max(1, largest)))
+                            .tint(part.cents < 0 ? theme.negative : theme.gold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct AccountSheet: View {
+    let action: AccountAction
+    let book: AccountBook
+    let theme: WorkspaceTheme
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    @State private var name = ""
+    @State private var type = "Everyday"
+    @State private var amount = ""
+    @State private var date = Date()
+    @State private var from = ""
+    @State private var to = ""
+    @State private var error: String?
+
+    var body: some View {
+        EditorPage(title: action.id == "transfer" ? "Transfer" : "Account", theme: theme,
+                   close: { dismiss() }, actionTitle: "Save", action: save) {
+            EditorPanel(theme: theme) {
+                if case .transfer = action {
+                    Picker("From", selection: $from) { ForEach(book.accounts) { Text($0.name).tag($0.id) } }
+                    Picker("To", selection: $to) { ForEach(book.accounts) { Text($0.name).tag($0.id) } }
+                    DatePicker("Date", selection: $date, in: ...Date(), displayedComponents: .date)
+                } else {
+                    TextField("Account name", text: $name)
+                    Picker("Group", selection: $type) {
+                        ForEach(["Everyday", "Credit", "Savings", "Investments", "Property", "Loan"], id: \.self) { Text($0) }
+                    }
+                    DatePicker("Opening month", selection: $date, displayedComponents: .date)
+                    Text("Enter your balance at the beginning of the month. Use a minus sign for debt.")
+                        .font(.footnote).foregroundStyle(theme.muted)
+                }
+                TextField("Amount (€)", text: $amount).keyboardType(.numbersAndPunctuation).font(.title2)
+            }
+            if let error { Text(error).foregroundStyle(theme.negative) }
+        }.onAppear {
+            if case .edit(let account) = action {
+                name = account.name
+                type = account.type
+                amount = NSDecimalNumber(decimal: Decimal(account.opening) / 100).stringValue
+                date = CSVImport.walletDate(account.start + "-01") ?? Date()
+            } else if case .transfer = action {
+                from = book.accounts.first?.id ?? ""
+                to = book.accounts.dropFirst().first?.id ?? ""
+            }
+        }
+    }
+
+    private func save() {
+        do {
+            let day = FinanceBackup.dateKey(date)
+            if case .transfer = action {
+                let value = try Money.positive(amount)
+                guard from != to, book.accounts.filter({ ($0.id == from || $0.id == to) && day >= $0.start }).count == 2 else {
+                    error = "Choose two different accounts open on this date."
+                    return
+                }
+                try BudgetStore.updateBackup(into: context) { backup in
+                    var rows = backup.state["transfers"] as? [[String: Any]] ?? []
+                    rows.append(["id": UUID().uuidString, "date": day, "from": from, "to": to, "amount": Double(value) / 100])
+                    backup.state["transfers"] = rows
+                }
+            } else {
+                let value = try Money.cents(amount.isEmpty ? "0" : amount)
+                let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !title.isEmpty else { error = "Enter an account name."; return }
+                let id: String
+                if case .edit(let account) = action { id = account.id } else { id = UUID().uuidString }
+                try BudgetStore.updateBackup(into: context) { backup in
+                    var rows = backup.state["accounts"] as? [[String: Any]] ?? []
+                    let index = rows.firstIndex { $0["id"] as? String == id }
+                    var row = index.map { rows[$0] } ?? ["id": id]
+                    row["name"] = title
+                    row["nativeType"] = type
+                    row["opening"] = Double(value) / 100
+                    row["start"] = String(day.prefix(7))
+                    if let index { rows[index] = row } else { rows.append(row) }
+                    backup.state["accounts"] = rows
+                }
+            }
+            dismiss()
+        } catch { self.error = error.localizedDescription }
     }
 }

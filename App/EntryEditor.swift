@@ -13,6 +13,10 @@ struct EntryEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @AppStorage("workspaceTheme") private var themeName = "Cream"
+    @State private var step = 0
+    @State private var accountID = ""
+    @FocusState private var enteringAmount: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var history = MerchantHistory()
     @State private var choseCategory = false
     @State private var showCategories = false
@@ -36,6 +40,7 @@ struct EntryEditor: View {
         self.existing = existing
         self.categoryHistory = categoryHistory
         let record = existing?.value ?? repeatFrom
+        _accountID = State(initialValue: record?.account ?? "")
         _date = State(initialValue: existing?.date ?? date)
         _choseCategory = State(initialValue: repeatFrom != nil)
         _merchant = State(initialValue: record?.merchant ?? "")
@@ -59,23 +64,53 @@ struct EntryEditor: View {
         return history.suggestion(for: merchant, kind: kind) ?? ""
     }
 
+    private var title: String {
+        if existing != nil { return "Edit transaction" }
+        return [kind.title, "Name & category", "Details"][step]
+    }
+
+    private func advance() {
+        if existing != nil || step == 2 { save(); return }
+        do {
+            _ = try Money.transactionCents(amount, kind: kind, refund: refund)
+        } catch { self.error = error.localizedDescription; return }
+        if step == 1 && merchant.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && effectiveCategory.isEmpty {
+            error = "Choose a category or enter a name."
+            return
+        }
+        enteringAmount = false
+        error = nil
+        withAnimation(reduceMotion ? nil : .snappy) { step += 1 }
+    }
+
+    private func goBack() {
+        error = nil
+        withAnimation(reduceMotion ? nil : .snappy) { step = max(0, step - 1) }
+    }
+
     var body: some View {
-        EditorPage(title: existing == nil ? "Add transaction" : "Edit transaction", theme: theme,
-                   close: { dismiss() }, actionTitle: "Save transaction", action: save) {
-            transactionFields
-            if let error { Text(error).font(.subheadline).foregroundStyle(theme.negative) }
-            categoryButton
-            if existing != nil {
-                detailFields
-                removalActions
-            } else {
-                if kind == .expense {
-                    QuickCategories(theme: theme, selected: effectiveCategory, choose: chooseCategory)
-                }
-                DisclosureGroup("Notes and details") {
-                    detailFields.padding(.top, 8)
-                }
+        EditorPage(title: title, theme: theme, progress: existing == nil ? (step + 1, 3) : nil,
+                   back: step == 0 ? nil : goBack, close: { dismiss() },
+                   actionTitle: existing == nil && step < 2 ? "Continue" : "Save transaction", action: advance) {
+            if existing != nil || step == 0 { transactionFields }
+            if existing == nil && step == 1 {
+                EditorPanel(theme: theme) { merchantFields }
+                CategoryGrid(kind: kind, selection: Binding(get: { effectiveCategory }, set: chooseCategory),
+                             theme: theme, additionalNames: categoryHistory[kind] ?? [])
             }
+            if existing != nil || step == 2 {
+                if existing == nil {
+                    EditorPanel(theme: theme) {
+                        LabeledContent(merchant.isEmpty ? effectiveCategory : merchant, value: amount + " €").font(.headline)
+                        DatePicker("Date", selection: $date, displayedComponents: .date)
+                    }
+                }
+                categoryButton
+                if kind == .expense || kind == .income { AccountPicker(selection: $accountID) }
+                detailFields
+                if existing != nil { removalActions }
+            }
+            if let error { Text(error).font(.subheadline).foregroundStyle(theme.negative) }
         }
         .task {
             guard existing == nil else { return }
@@ -101,6 +136,14 @@ struct EntryEditor: View {
         showCategories = false
     }
 
+    @ViewBuilder private var merchantFields: some View {
+        TextField(existing == nil ? "Merchant or name (optional)" : "Name or merchant", text: $merchant)
+            .textInputAutocapitalization(.words)
+        if existing == nil {
+            RecentMerchants(history: history, kind: kind, merchant: $merchant, theme: theme)
+        }
+    }
+
     private var transactionFields: some View {
         VStack(spacing: 14) {
             EditorChoices(options: EntryKind.allCases.map { ($0, $0.title) }, selection: $kind, theme: theme)
@@ -118,19 +161,20 @@ struct EntryEditor: View {
                 TextField("0.00", text: $amount)
                     .font(.system(.largeTitle, design: .rounded, weight: .semibold)).monospacedDigit()
                     .keyboardType(existing == nil ? .decimalPad : .numbersAndPunctuation)
+                    .multilineTextAlignment(existing == nil ? .center : .leading)
+                    .focused($enteringAmount)
+                    .onAppear { enteringAmount = existing == nil }
                     .accessibilityLabel("Amount in euros")
                 if kind == .expense, let value = try? Money.transactionCents(amount, kind: kind, refund: refund) {
                     Text(refund ? "Adds \(Money.format(abs(value))) back" : "Subtracts \(Money.format(value))")
                         .font(.caption).foregroundStyle(refund ? theme.positive : theme.muted)
                 }
-                Divider()
-                TextField(existing == nil ? "Merchant or name (optional)" : "Name or merchant", text: $merchant)
-                    .textInputAutocapitalization(.words)
-                if existing == nil {
-                    RecentMerchants(history: history, kind: kind, merchant: $merchant, theme: theme)
+                if existing != nil {
+                    Divider()
+                    merchantFields
+                    Divider()
+                    DatePicker("Date", selection: $date, displayedComponents: .date)
                 }
-                Divider()
-                DatePicker("Date", selection: $date, displayedComponents: .date).datePickerStyle(.compact)
             }
         }
     }
@@ -224,7 +268,7 @@ struct EntryEditor: View {
                                     category: group.isEmpty ? fallback : group, kind: kind)
             entry.notes = notes
             entry.card = existing?.card
-            entry.account = existing?.account
+            entry.account = accountID.isEmpty ? nil : accountID
             entry.subcategory = subcategory
             entry.included = included
             entry.splits = parts
@@ -639,5 +683,29 @@ struct CategoryGrid: View {
             .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(selected ? color : Color.clear) }
         }.buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+struct AccountPicker: View {
+    @Environment(\.modelContext) private var context
+    @Binding var selection: String
+    @State private var accounts: [AccountBook.Account] = []
+
+    var body: some View {
+        Group {
+            if !accounts.isEmpty {
+                Picker("Account", selection: $selection) {
+                    Text("Unassigned").tag("")
+                    ForEach(accounts) { Text($0.name).tag($0.id) }
+                    if !selection.isEmpty && !accounts.contains(where: { $0.id == selection }) {
+                        Text("Previous account").tag(selection)
+                    }
+                }.pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }.task {
+            if let backup = try? BudgetStore.currentBackup(context) {
+                accounts = AccountBook(state: backup.state).accounts
+            }
+        }
     }
 }

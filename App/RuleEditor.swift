@@ -308,6 +308,7 @@ struct ScheduledOccurrenceRow: View {
         .sheet(item: $editingRule) { RuleEditor(existing: $0, categoryHistory: categoryHistory()) }
     }
 
+    @State private var accountID = ""
     @State private var editAfterDismissal = false
 
     private var details: some View {
@@ -321,6 +322,7 @@ struct ScheduledOccurrenceRow: View {
                 LabeledContent("Date", value: item.date.formatted(.dateTime.weekday(.wide).day().month(.wide).year()))
                 LabeledContent("Type", value: item.kind.title)
                 LabeledContent("Category", value: item.category)
+                if item.kind == .income || item.kind == .expense { AccountPicker(selection: $accountID) }
                 if let rule = schedule() {
                     LabeledContent("Frequency", value: rule.pattern.frequency.title)
                     Button {
@@ -345,7 +347,7 @@ struct ScheduledOccurrenceRow: View {
 
     private func record() {
         do {
-            try BudgetStore.post(item, into: context)
+            try BudgetStore.post(item, account: accountID.isEmpty ? nil : accountID, into: context)
             showingDetails = false
         } catch {
             self.error = error.localizedDescription
