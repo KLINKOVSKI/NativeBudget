@@ -68,6 +68,12 @@ final class InteractionTests: XCTestCase {
         check(app, "Edit recurring item", "schedule-edit")
         tap(app, "Continue")
         check(app, "Set the schedule", "schedule-month")
+        let first = app.buttons["schedule.day.1"].firstMatch
+        let fifth = app.buttons["schedule.day.5"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 12))
+        XCTAssertTrue(fifth.waitForExistence(timeout: 12))
+        XCTAssertGreaterThanOrEqual(first.frame.minX, app.frame.minX + 8)
+        XCTAssertLessThanOrEqual(fifth.frame.maxX, app.frame.maxX - 8)
         tap(app, "Weekly")
         XCTAssertTrue(app.buttons["Weekly"].firstMatch.isSelected)
         capture("schedule-week")

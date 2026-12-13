@@ -208,15 +208,10 @@ struct RuleEditor: View {
                 }
             }
         case .monthly, .twiceMonthly, .yearly:
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 12) {
-                    monthOptions(columns: 2).frame(minWidth: 100)
-                    dayOptions(columns: 5).frame(minWidth: 210)
-                }
-                VStack(alignment: .leading, spacing: 12) {
-                    monthOptions(columns: 3)
-                    dayOptions(columns: 5)
-                }
+            // Keep both grids within the editor's proposed width, even in a nested sheet.
+            VStack(alignment: .leading, spacing: 14) {
+                monthOptions(columns: 4)
+                dayOptions(columns: 5)
             }
             if day > 28 { Text("Shorter months use the last day.").font(.caption).foregroundStyle(theme.muted) }
             if pattern.frequency == .twiceMonthly {
@@ -238,7 +233,9 @@ struct RuleEditor: View {
                                 Circle().fill(theme.background)
                                 SlidingHighlight(active: day == number, namespace: dayIndicator, color: theme.deep)
                             }
-                    }.buttonStyle(BudgetPressStyle(minimumWidth: 0)).accessibilityAddTraits(day == number ? .isSelected : [])
+                    }.buttonStyle(BudgetPressStyle(minimumWidth: 0))
+                        .accessibilityIdentifier("schedule.day.\(number)")
+                        .accessibilityAddTraits(day == number ? .isSelected : [])
                 }
             }
         }
