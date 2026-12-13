@@ -109,6 +109,8 @@ struct FinanceBackup {
         var row = index.map { rows[$0] } ?? ["id": account.id]
         row["name"] = account.name
         row["nativeType"] = account.type
+        row["nativeHidden"] = account.hidden
+        row["nativeDescription"] = account.detail
         row["opening"] = Double(account.opening) / 100
         row["start"] = account.start
         if let index { rows[index] = row } else { rows.append(row) }
@@ -470,6 +472,12 @@ enum PlanningMath {
         return (payment, max(0, payment * Double(months) - balance))
     }
 
+    static func purchasingPower(_ values: [Double], inflation: Double) -> [Double] {
+        values.enumerated().map { year, value in
+            value / pow(1 + max(0, inflation) / 100, Double(year))
+        }
+    }
+
     static func projection(initial: Double, monthly: Double, annualPercent: Double, years: Int) -> [Double] {
         let factor = pow(1 + annualPercent / 100, 1.0 / 12)
         var value = initial
@@ -619,6 +627,8 @@ struct AccountBook {
         let type: String
         let opening: Int64
         let start: String
+        var hidden = false
+        var detail = ""
         var cash: Bool { type == "Everyday" || type == "Credit" }
     }
 
@@ -644,7 +654,9 @@ struct AccountBook {
             return Account(id: id, name: row["name"] as? String ?? "Account",
                            type: row["nativeType"] as? String ?? "Everyday",
                            opening: cents(row["opening"]) ?? 0,
-                           start: row["start"] as? String ?? "0001-01")
+                           start: row["start"] as? String ?? "0001-01",
+                           hidden: row["nativeHidden"] as? Bool ?? false,
+                           detail: row["nativeDescription"] as? String ?? "")
         }
         let starts = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0.start) })
         func eligible(_ id: String, _ day: String) -> Bool {

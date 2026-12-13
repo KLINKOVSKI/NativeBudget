@@ -206,8 +206,27 @@ struct RuleEditor: View {
                 }
             }
         case .monthly, .twiceMonthly, .yearly:
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 12) {
+                    monthOptions(columns: 2).frame(minWidth: 100)
+                    dayOptions(columns: 5).frame(minWidth: 210)
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    monthOptions(columns: 3)
+                    dayOptions(columns: 5)
+                }
+            }
+            if day > 28 { Text("Shorter months use the last day.").font(.caption).foregroundStyle(theme.muted) }
+            if pattern.frequency == .twiceMonthly {
+                BudgetCounter("Second day: \(pattern.secondDay)", value: $pattern.secondDay, in: 1...31)
+            }
+        }
+    }
+
+    private func dayOptions(columns: Int) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
             Text("Day of month").font(.subheadline.bold())
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 5) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns), spacing: 5) {
                 ForEach(1...31, id: \.self) { number in
                     Button { withAnimation(reduceMotion ? nil : .snappy(duration: 0.26)) { day = number } } label: {
                         Text(String(number)).font(.subheadline.bold()).minimumScaleFactor(0.6)
@@ -220,10 +239,11 @@ struct RuleEditor: View {
                     }.buttonStyle(BudgetPressStyle(minimumWidth: 0)).accessibilityAddTraits(day == number ? .isSelected : [])
                 }
             }
-            if day > 28 { Text("Shorter months use the last day.").font(.caption).foregroundStyle(theme.muted) }
-            if pattern.frequency == .twiceMonthly {
-                BudgetCounter("Second day: \(pattern.secondDay)", value: $pattern.secondDay, in: 1...31)
-            }
+        }
+    }
+
+    private func monthOptions(columns: Int) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
             if pattern.frequency == .yearly {
                 Text("Month").font(.subheadline.weight(.semibold))
                 EditorChoices(options: (1...12).map { ($0, Calendar.current.shortMonthSymbols[$0 - 1]) },
@@ -231,13 +251,15 @@ struct RuleEditor: View {
                                                  set: { pattern.yearMonth = $0 }), theme: theme)
             } else {
                 Text("MONTHS").font(.caption2.bold()).foregroundStyle(theme.muted)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 5) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: columns), spacing: 5) {
                     ForEach(1...12, id: \.self) { month in
                         let enabled = pattern.months?.contains(month) ?? true
                         Button {
                             var selection = Set(pattern.months ?? Array(1...12))
                             if enabled { selection.remove(month) } else { selection.insert(month) }
-                            pattern.months = selection.count == 12 ? nil : selection.sorted()
+                            withAnimation(reduceMotion ? nil : .snappy) {
+                                pattern.months = selection.count == 12 ? nil : selection.sorted()
+                            }
                         } label: {
                             Text(Calendar.current.shortMonthSymbols[month - 1])
                                 .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44)
@@ -329,14 +351,16 @@ struct ScheduledOccurrenceRow: View {
                 Text(signedAmount).font(.subheadline.bold()).foregroundStyle(color)
                     .padding(.horizontal, 9).padding(.vertical, 5).background(theme.surface, in: Capsule())
             }.padding(10).background(color.opacity(due ? 0.19 : 0.07), in: RoundedRectangle(cornerRadius: 14))
+                .contentShape(Rectangle())
         }
-        .buttonStyle(BudgetPressStyle())
+        .buttonStyle(.plain)
         .accessibilityHint("Opens scheduled payment details")
         .sheet(isPresented: $showingDetails, onDismiss: openScheduleEditor) { details }
         .sheet(item: $editingRule) { RuleEditor(existing: $0, categoryHistory: categoryHistory()) }
     }
 
     @State private var accountID = ""
+    @State private var recordToday = false
     @State private var editAfterDismissal = false
 
     private var details: some View {
@@ -353,7 +377,15 @@ struct ScheduledOccurrenceRow: View {
                 LabeledContent("Category", value: item.category)
                 if item.kind == .income || item.kind == .expense { AccountPicker(selection: $accountID) }
                 Divider()
-                LabeledContent("Date", value: item.date.formatted(.dateTime.weekday(.wide).day().month(.wide).year()))
+                LabeledContent("Scheduled", value: item.date.formatted(.dateTime.weekday(.wide).day().month(.wide).year()))
+                if !Calendar.current.isDateInToday(item.date) {
+                    Toggle(incoming ? "Income received today" : "Paid today", isOn: $recordToday)
+                        .toggleStyle(BudgetSwitch(theme: theme))
+                    if recordToday {
+                        Text("Recorded today. Future dates stay on schedule.")
+                            .font(.footnote).foregroundStyle(theme.muted)
+                    }
+                }
                 if let rule = schedule() {
                     LabeledContent("Frequency", value: rule.pattern.frequency.title)
                     Button {
@@ -378,7 +410,7 @@ struct ScheduledOccurrenceRow: View {
 
     private func record() {
         do {
-            try BudgetStore.post(item, account: accountID.isEmpty ? nil : accountID, into: context)
+            try BudgetStore.post(item, postedOn: recordToday ? Date() : item.date, account: accountID.isEmpty ? nil : accountID, into: context)
             showingDetails = false
         } catch {
             self.error = error.localizedDescription

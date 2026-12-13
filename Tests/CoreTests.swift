@@ -74,7 +74,7 @@ import Foundation
         let first = AccountBook.Account(id: UUID().uuidString, name: "Checking", type: "Everyday",
                                         opening: 12345, start: "2026-01")
         let second = AccountBook.Account(id: UUID().uuidString, name: "Reserve", type: "Savings",
-                                         opening: 5000, start: "2026-01")
+                                         opening: 5000, start: "2026-01", hidden: true, detail: "Emergency fund")
         try backup.saveAccount(first)
         backup = try FinanceBackup(data: backup.encoded())
         try backup.saveAccount(second)
@@ -82,6 +82,7 @@ import Foundation
         let book = AccountBook(state: backup.state)
         let day = CSVImport.walletDate("2026-02-01")!
         precondition(book.accounts.map(\.id) == [first.id, second.id])
+        precondition(book.accounts.last?.hidden == true && book.accounts.last?.detail == "Emergency fund")
         precondition(book.total(on: day) == 17345 && book.total(on: day, cashOnly: true) == 12345)
         try backup.saveAccount(.init(id: second.id, name: first.name, type: "Everyday", opening: 99, start: second.start))
         let edited = AccountBook(state: try FinanceBackup(data: backup.encoded()).state)
@@ -109,6 +110,15 @@ import Foundation
     static func main() throws {
         testLiveCashForecast()
         try testSavingMultipleAccounts()
+        let earlySalary = LedgerEntry(id: "pwa-recurring:salary/2027-01-01",
+                                      date: CSVImport.walletDate("2026-12-30")!,
+                                      merchant: "Salary", cents: 370000, category: "Income",
+                                      kind: .income, source: "recurring")
+        let earlyBackup = try FinanceBackup().exporting(entries: [earlySalary], exclusions: [], startDay: 1, theme: "Cream")
+        let restoredSalary = try FinanceBackup(data: earlyBackup.encoded()).manualLedger()
+        precondition(restoredSalary.count == 1 && restoredSalary[0].id == earlySalary.id)
+        precondition(FinanceBackup.dateKey(restoredSalary[0].date) == "2026-12-30")
+        print("PASS: early payment keeps the scheduled occurrence ID across a year boundary")
         testAccounts()
         testSpendingPlan()
         try testTrackingDirection()
@@ -176,6 +186,9 @@ import Foundation
         precondition(abs(amortized.payment - 605.9803) < 0.0001)
         let projection = PlanningMath.projection(initial: 100, monthly: 50, annualPercent: 0, years: 2)
         precondition(projection == [100, 700, 1300])
+        precondition(PlanningMath.purchasingPower(projection, inflation: 0) == projection)
+        let real = PlanningMath.purchasingPower([100, 105, 110.25], inflation: 5)
+        precondition(real.allSatisfy { abs($0 - 100) < 0.001 })
         print("PASS: zero-rate and fixed-rate loans, annual investment projection")
         print("PASS: custom period boundaries, group allocation, scheduled commitments and settlement reconciliation")
         print("PASS: grouped currency, narrow spaces, date variants, UTF-16, headerless CSV and field diagnostics")

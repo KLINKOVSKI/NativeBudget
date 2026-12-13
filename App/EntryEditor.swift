@@ -32,6 +32,7 @@ struct EntryEditor: View {
     @State private var refund: Bool
     @State private var category: String
     @State private var kind: EntryKind
+    @State private var trips: [[String: String]] = []
     @State private var notes: String
     @State private var subcategory: String
     @State private var included: Bool
@@ -137,8 +138,10 @@ struct EntryEditor: View {
             if let error { Text(error).font(.subheadline).foregroundStyle(theme.negative) }
         }
         .task {
-            guard existing == nil else { return }
             do {
+                let state = try BudgetStore.currentBackup(context).state
+                trips = (state["trips"] as? [[String: Any]] ?? []).map { $0.compactMapValues { $0 as? String } }
+                guard existing == nil else { return }
                 history = try BudgetStore.merchantHistory(context)
                 accounts = try loadAccounts()
                 if !accounts.accounts.isEmpty && step == 0 && amount.isEmpty {
@@ -259,12 +262,34 @@ struct EntryEditor: View {
         }.buttonStyle(BudgetPressStyle())
     }
 
+    private var tripOptions: some View {
+        let day = FinanceBackup.dateKey(date)
+        let matches = trips.filter { ($0["start"] ?? "") <= day && day <= ($0["end"] ?? "") }
+        return ForEach(matches.indices, id: \.self) { index in
+            let trip = matches[index]
+            let tag = trip["tag"] ?? ""
+            let linked = tag.isEmpty || notes.range(of: tag, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            Button {
+                if !linked { notes += (notes.isEmpty ? "" : " ") + tag }
+            } label: {
+                HStack {
+                    Image(systemName: "suitcase")
+                    Text(trip["name"] ?? "Trip")
+                    Spacer()
+                    Text(linked ? (tag.isEmpty ? "By date" : "Tagged") : "Add tag").font(.caption.bold())
+                    Image(systemName: linked ? "checkmark.circle.fill" : "plus.circle")
+                }.frame(minHeight: 46).contentShape(Rectangle())
+            }.buttonStyle(BudgetPressStyle()).disabled(linked)
+        }
+    }
+
     private var detailFields: some View {
         EditorPanel(theme: theme) {
             TextField("Subcategory", text: $subcategory)
             Divider()
             TextField("Notes or tags", text: $notes, axis: .vertical).lineLimit(2...5)
             if kind == .expense {
+                tripOptions
                 Toggle("Count toward everyday allowance", isOn: $included).font(.subheadline)
                 Divider()
                 splitFields
@@ -543,7 +568,8 @@ struct BudgetPressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        // Resolve the label once before applying the press effects to the container.
+        VStack(spacing: 0) { configuration.label }
             .frame(minWidth: minimumWidth, minHeight: 44)
             .contentShape(Rectangle())
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)

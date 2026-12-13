@@ -384,3 +384,55 @@ struct BudgetLinkLabel: View {
         }.frame(minHeight: 54).contentShape(Rectangle())
     }
 }
+
+// Partition by amount, cutting along the longer side of each rectangle.
+struct AllocationMap: View {
+    let parts: [CategoryTotal]
+    let theme: WorkspaceTheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func tiles(_ items: ArraySlice<CategoryTotal>, in rect: CGRect) -> [(CategoryTotal, CGRect)] {
+        guard let first = items.first else { return [] }
+        if items.count == 1 { return [(first, rect)] }
+        let total = items.reduce(0.0) { $0 + abs(Double($1.cents)) }
+        var left = 0.0
+        var count = 0
+        for item in items.dropLast() {
+            left += abs(Double(item.cents))
+            count += 1
+            if left >= total / 2 { break }
+        }
+        let wide = rect.width >= rect.height
+        let size = (wide ? rect.width : rect.height) * CGFloat(left / total)
+        let pair = rect.divided(atDistance: size, from: wide ? .minXEdge : .minYEdge)
+        return tiles(items.prefix(count), in: pair.slice) + tiles(items.dropFirst(count), in: pair.remainder)
+    }
+
+    var body: some View {
+        let sorted = parts.filter { $0.cents != 0 }.sorted { $0.cents.magnitude > $1.cents.magnitude }
+        let visible = Array(sorted.prefix(10))
+        GeometryReader { proxy in
+            let blocks = tiles(visible[...], in: CGRect(origin: .zero, size: proxy.size))
+            ForEach(Array(blocks.enumerated()), id: \.element.0.name) { index, block in
+                let item = block.0
+                let bounds = block.1
+                let color = item.cents < 0 ? theme.negative : palette[index % palette.count]
+                Rectangle().fill(color.gradient)
+                    .overlay {
+                        if bounds.width > 48 && bounds.height > 26 {
+                            VStack(spacing: 2) {
+                                Text(item.name).font(.caption.bold())
+                                if bounds.height > 45 { Text(Money.format(item.cents)).font(.caption2.monospacedDigit()) }
+                            }.foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.65).padding(4)
+                        }
+                    }
+                    .frame(width: max(0, bounds.width - 2), height: max(0, bounds.height - 2))
+                    .clipped().position(x: bounds.midX, y: bounds.midY)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(item.name).accessibilityValue(Money.format(item.cents))
+            }
+        }.frame(height: 204).clipShape(RoundedRectangle(cornerRadius: 15))
+            .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: visible)
+        if sorted.count > visible.count { Text("Largest 10 shown").font(.caption).foregroundStyle(theme.muted) }
+    }
+}
