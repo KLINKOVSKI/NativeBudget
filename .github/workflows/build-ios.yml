@@ -100,6 +100,7 @@ jobs:
           done
           if kill -0 "$recorder" 2>/dev/null; then kill -TERM "$recorder" || true; fi
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Touches.xcresult" --output-path "$RUNNER_TEMP/charts/tests" || true
+          # Keep the selected screenshots and the continuous recording, excluding duplicate XCTest movies.
           test "$result" = 0
       - name: Capture screen previews and verify populated relaunch
         run: |
@@ -139,5 +140,9 @@ jobs:
         if: always()
         with:
           name: Chart-previews
-          path: ${{ runner.temp }}/charts
+          path: |
+            ${{ runner.temp }}/charts/*.png
+            ${{ runner.temp }}/charts/touches.mp4
+            ${{ runner.temp }}/charts/tests/*.png
+            ${{ runner.temp }}/charts/tests/manifest.json
           retention-days: 3

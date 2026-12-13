@@ -132,6 +132,27 @@ private struct BudgetBars: View {
         return points.first { Calendar.current.isDate($0.date, equalTo: selection, toGranularity: unit) }
     }
 
+    private func select(_ x: CGFloat, in proxy: ChartProxy, width: CGFloat) {
+        guard width > 0 else { return }
+        let clamped = min(max(0, x), width)
+        // Measure against bar centers, including variable-length months and empty days.
+        let calendar = Calendar.current
+        var nearest: ForecastPoint?
+        var distance = CGFloat.infinity
+        for point in points where onSelect == nil || point.value != 0 {
+            guard let interval = calendar.dateInterval(of: unit, for: point.date),
+                  let center = proxy.position(forX: interval.start.addingTimeInterval(interval.duration / 2)) else { continue }
+            let delta = abs(center - clamped)
+            if delta < distance { nearest = point; distance = delta }
+        }
+        guard let nearest else { return }
+        if let onSelect {
+            if nearest.date != selectedDate { onSelect(nearest.date) }
+        } else {
+            selection = nearest.date
+        }
+    }
+
     private func tint(_ point: ForecastPoint) -> Color {
         if forecast { return point.value < 0 ? theme.negative : theme.positive }
         return income ? theme.positive : theme.negative
@@ -178,16 +199,21 @@ private struct BudgetBars: View {
                 }
             }
             .chartYAxis(.hidden)
-            .chartXSelection(value: $selection)
-            .onChange(of: selection) { _, value in
-                guard let onSelect, let value else { return }
-                // Keep the detail visible across empty days between bars.
-                let calendar = Calendar.current
-                let day = calendar.dateInterval(of: unit, for: value)?.start ?? value
-                let nearest = points.filter { $0.value != 0 }.min {
-                    abs($0.date.timeIntervalSince(day)) < abs($1.date.timeIntervalSince(day))
+            .chartOverlay { proxy in
+                GeometryReader { geometry in
+                    if let plot = proxy.plotFrame {
+                        let frame = geometry[plot]
+                        Rectangle().fill(.clear).contentShape(Rectangle())
+                            .onTapGesture(coordinateSpace: .local) { point in
+                                select(point.x - frame.minX, in: proxy, width: frame.width)
+                            }
+                            .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { gesture in
+                                guard abs(gesture.translation.width) > abs(gesture.translation.height) else { return }
+                                select(gesture.location.x - frame.minX, in: proxy, width: frame.width)
+                            })
+                            .accessibilityHidden(true)
+                    }
                 }
-                if let nearest, nearest.date != selectedDate { onSelect(nearest.date) }
             }
             .frame(height: forecast ? 208 : 196)
             .accessibilityIdentifier(onSelect == nil ? "history.chart" : "stats.chart")

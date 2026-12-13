@@ -31,6 +31,14 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(app.buttons["Trips"].exists)
         XCTAssertTrue(app.buttons["Money flow"].exists)
         capture("destinations")
+        for name in ["Trips", "Money flow"] {
+            let button = app.buttons[name].firstMatch
+            button.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.5)).tap()
+            let sheet = app.navigationBars[name].firstMatch
+            XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+            sheet.buttons["Done"].firstMatch.tap()
+            XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
+        }
         forecast.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.5)).tap()
         XCTAssertTrue(app.staticTexts["Cash forecast"].firstMatch.waitForExistence(timeout: 10))
     }
@@ -42,6 +50,8 @@ final class InteractionTests: XCTestCase {
         income.tap()
         let bonus = app.buttons["stats.detail.Bonus"].firstMatch
         XCTAssertTrue(bonus.waitForExistence(timeout: 10))
+        let total = app.staticTexts["stats.total"].firstMatch
+        XCTAssertEqual(total.label.filter(\.isNumber), "385000")
         capture("stats-paid")
         let chart = app.descendants(matching: .any)["stats.chart"].firstMatch
         XCTAssertTrue(chart.waitForExistence(timeout: 10))
@@ -51,6 +61,10 @@ final class InteractionTests: XCTestCase {
         capture("stats-salary")
         left.press(forDuration: 0.2, thenDragTo: chart.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.55)))
         XCTAssertTrue(bonus.waitForExistence(timeout: 8))
+        app.buttons["1Y"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["average / month"].firstMatch.waitForExistence(timeout: 10))
+        capture("stats-year")
+        app.buttons["1M"].firstMatch.tap()
         app.buttons["Expense"].firstMatch.tap()
         XCTAssertTrue(app.buttons["stats.detail.Groceries"].firstMatch.waitForExistence(timeout: 8))
     }
