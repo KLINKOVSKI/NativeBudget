@@ -158,9 +158,9 @@ enum BudgetStore {
         else { context.insert(StoredFinanceBackup(document: data)) }
     }
 
-    @MainActor static func updateBackup(into context: ModelContext, _ update: (inout FinanceBackup) -> Void) throws {
+    @MainActor static func updateBackup(into context: ModelContext, _ update: (inout FinanceBackup) throws -> Void) throws {
         var backup = try currentBackup(context)
-        update(&backup)
+        try update(&backup)
         do { try storeBackup(backup, into: context); try context.save() }
         catch { context.rollback(); throw error }
     }

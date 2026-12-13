@@ -227,6 +227,7 @@ struct RootView: View {
     @State private var tab = 4
     @State private var goalPage = PlanningSection.goals
     @State private var accountAction: AccountAction?
+    @State private var savedAccount: AccountBook.Account?
     @State private var deletingRule: RecurringRule?
     @State private var statsRange = "1M"
     @Query private var documents: [StoredFinanceBackup]
@@ -351,7 +352,19 @@ struct RootView: View {
         .background((tab == 2 ? theme.header : theme.background).ignoresSafeArea())
         .foregroundStyle(theme.ink).tint(theme.gold).preferredColorScheme(themeName == "Dark" ? .dark : .light)
         .sheet(item: $accountAction) { action in
-            AccountSheet(action: action, book: book, theme: theme)
+            AccountSheet(action: action, didSave: { savedAccount = $0 }, book: book, theme: theme)
+        }
+        .overlay(alignment: .top) {
+            if let savedAccount {
+                Label("\(savedAccount.name) saved", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.bold()).padding(12)
+                    .background(theme.surface, in: Capsule()).shadow(radius: 4)
+                    .padding(.top, 8).allowsHitTesting(false)
+                    .task(id: savedAccount.id) {
+                        try? await Task.sleep(for: .seconds(3))
+                        if !Task.isCancelled { self.savedAccount = nil }
+                    }
+            }
         }
         .confirmationDialog("Delete this recurring schedule?", isPresented: Binding(
             get: { deletingRule != nil }, set: { if !$0 { deletingRule = nil } }), presenting: deletingRule) { rule in
@@ -1214,7 +1227,11 @@ struct RootView: View {
             filtered.filter { $0.kindRaw == kind.rawValue }.reduce(0) { $0 + ($1.value.amount(in: activityCategory) ?? 0) }
         }
         return VStack(alignment: .leading, spacing: 14) {
-            AccountCards(book: accounts, theme: theme, cashOnly: true) { accountAction = $0 }
+            AccountCards(book: accounts, theme: theme) { accountAction = $0 }
+            if accounts.accounts.contains(where: { !$0.cash }) {
+                Text("Total cash includes Everyday and Credit accounts only.")
+                    .font(.caption).foregroundStyle(theme.muted)
+            }
             HStack {
                 quickAction("Expense", "minus", theme.negative) { openAdd(defaultDate) }
                 quickAction("Income", "plus", theme.positive) { openAdd(defaultDate, kind: .income) }

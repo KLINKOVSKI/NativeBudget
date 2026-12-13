@@ -384,13 +384,12 @@ enum AccountAction: Identifiable {
 struct AccountCards: View {
     let book: AccountBook
     let theme: WorkspaceTheme
-    var cashOnly = false
     let open: (AccountAction) -> Void
 
     var body: some View {
         let today = FinanceBackup.dateKey(Date())
         LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 10) {
-            ForEach(book.accounts.filter { !cashOnly || $0.cash }) { account in
+            ForEach(book.accounts) { account in
                 Button { open(.edit(account)) } label: {
                     VStack(alignment: .leading, spacing: 8) {
                         Label(account.type, systemImage: account.cash ? "creditcard.fill" : "building.columns.fill")
@@ -493,6 +492,8 @@ struct WealthPage: View {
 
 struct AccountSheet: View {
     let action: AccountAction
+    let didSave: (AccountBook.Account) -> Void
+    @State private var newID = UUID().uuidString
     let book: AccountBook
     let theme: WorkspaceTheme
     @Environment(\.dismiss) private var dismiss
@@ -506,7 +507,7 @@ struct AccountSheet: View {
     @State private var error: String?
 
     var body: some View {
-        EditorPage(title: action.id == "transfer" ? "Transfer" : "Account", theme: theme,
+        EditorPage(title: action.id == "transfer" ? "Transfer" : action.id == "add" ? "Add account" : "Edit account", theme: theme,
                    close: { dismiss() }, actionTitle: "Save", action: save) {
             EditorPanel(theme: theme) {
                 if case .transfer = action {
@@ -557,18 +558,21 @@ struct AccountSheet: View {
                 let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !title.isEmpty else { error = "Enter an account name."; return }
                 let id: String
-                if case .edit(let account) = action { id = account.id } else { id = UUID().uuidString }
+                if case .edit(let account) = action { id = account.id } else { id = newID }
+                let account = AccountBook.Account(id: id, name: title, type: type,
+                                                  opening: value, start: String(day.prefix(7)))
                 try BudgetStore.updateBackup(into: context) { backup in
-                    var rows = backup.state["accounts"] as? [[String: Any]] ?? []
-                    let index = rows.firstIndex { $0["id"] as? String == id }
-                    var row = index.map { rows[$0] } ?? ["id": id]
-                    row["name"] = title
-                    row["nativeType"] = type
-                    row["opening"] = Double(value) / 100
-                    row["start"] = String(day.prefix(7))
-                    if let index { rows[index] = row } else { rows.append(row) }
-                    backup.state["accounts"] = rows
+                    try backup.saveAccount(account)
                 }
+                // Read through a fresh context so a cached object cannot mask a failed write.
+                let saved = try BudgetStore.currentBackup(ModelContext(context.container))
+                let accounts = AccountBook(state: saved.state).accounts
+                guard accounts.contains(where: { $0.id == id && $0.name == title && $0.type == type &&
+                    $0.opening == value && $0.start == account.start }) else {
+                    error = "Could not verify this account. Check Wealth before trying again."
+                    return
+                }
+                didSave(account)
             }
             dismiss()
         } catch { self.error = error.localizedDescription }
