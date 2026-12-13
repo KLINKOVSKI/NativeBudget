@@ -361,7 +361,7 @@ struct EntryEditor: View {
             if let existing {
                 try existing.apply(entry)
                 try context.save()
-                WidgetCenter.shared.reloadAllTimelines()
+                BudgetStore.refreshWidget(context)
             } else {
                 try BudgetStore.add(entry, into: context)
             }
@@ -383,7 +383,7 @@ struct EntryEditor: View {
             if ["csv", "shortcut"].contains(existing.source) { context.insert(IgnoredCSVEntry(id: existing.id)) }
             context.delete(existing)
             try context.save()
-            WidgetCenter.shared.reloadAllTimelines()
+            BudgetStore.refreshWidget(context)
             dismiss()
         } catch { context.rollback(); self.error = error.localizedDescription }
     }
@@ -501,7 +501,7 @@ struct CategoryReview: View {
         }
         do {
             try context.save()
-            WidgetCenter.shared.reloadAllTimelines()
+            BudgetStore.refreshWidget(context)
             dismiss()
         } catch {
             context.rollback()

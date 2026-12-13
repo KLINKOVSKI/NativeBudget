@@ -52,6 +52,26 @@ jobs:
           path: dist/NativeBudget-unsigned.ipa
           if-no-files-found: error
           retention-days: 3
+      - name: Prepare optional Keychain Sharing IPA for re-signing
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/ipa/Payload/NativeBudget.app"
+          # A re-signer must replace the placeholder prefix with its authorized prefix.
+          # No App Group is requested in this private-storage variant.
+          ENT="$RUNNER_TEMP/widget-sharing.plist"
+          plutil -create xml1 "$ENT"
+          plutil -insert keychain-access-groups -array "$ENT"
+          plutil -insert keychain-access-groups.0 -string XXXXXXXXXX.org.example.nativebudget "$ENT"
+          for target in "$APP/PlugIns/BudgetWidget.appex" "$APP"; do
+            codesign --force --sign - --timestamp=none --entitlements "$ENT" "$target"
+            codesign -d --entitlements - "$target" | plutil -extract keychain-access-groups.0 raw - | grep -Fx XXXXXXXXXX.org.example.nativebudget
+          done
+          ditto -c -k --keepParent "$RUNNER_TEMP/ipa/Payload" "$PWD/dist/NativeBudget-widget.ipa"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NativeBudget-widget
+          path: dist/NativeBudget-widget.ipa
+          retention-days: 3
       - name: Upload build log if compilation fails
         if: failure()
         uses: actions/upload-artifact@v4
@@ -134,7 +154,7 @@ jobs:
           sleep 12
           kill -0 "$PID"
           test -s "$MARKER"
-          echo "Activity relaunched with the populated store"
+          echo "Activity relaunched with the populated store and verified widget totals"
           xcrun simctl shutdown "$DEVICE"
       - uses: actions/upload-artifact@v4
         if: always()

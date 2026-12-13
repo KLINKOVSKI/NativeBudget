@@ -341,6 +341,8 @@ struct RootView: View {
     @State private var importMessage: String?
     @State private var addRule = false
     @State private var editingRule: RecurringRule?
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var widgetStatus = ""
     @State private var showSettings = false
     @State private var showGroups = false
     @State private var managerDraft: WorkspaceGroup?
@@ -394,7 +396,7 @@ struct RootView: View {
     private var prefs: WorkspacePreferences { (try? JSONDecoder().decode(WorkspacePreferences.self, from: preferencesData)) ?? .init() }
     private var period: WorkspacePeriod { .init(month: month, startDay: startDay) }
     private var monthly: [StoredEntry] { entries.filter { period.contains($0.date) } }
-    private var pending: [WorkspaceOccurrence] { occurrences(in: period) }
+    private var pending: [WorkspaceOccurrence] { BudgetStore.occurrences(in: period, entries: entries, rules: rules, preferences: prefs) }
     private var totals: WorkspaceTotals { .init(entries: monthly.map(\.value), pending: pending, groups: prefs.groups, income: prefs.plannedIncome(key), key: key, allowance: prefs.allowance?.target(key)) }
     private var selected: Date { period.contains(selectedDay) ? selectedDay : period.start }
     private var categoryHistory: [EntryKind: [String]] {
@@ -404,21 +406,6 @@ struct RootView: View {
             let names = (ledger[kind.rawValue] ?? []).map(\.category) + (recurring[kind.rawValue] ?? []).map(\.category)
             return (kind, Set(names).sorted { $0.localizedStandardCompare($1) == .orderedAscending })
         })
-    }
-    private func occurrences(in window: WorkspacePeriod) -> [WorkspaceOccurrence] {
-        let cal = Calendar.current
-        let ids = Set(entries.map(\.id))
-        let preferences = prefs
-        let income = preferences.plannedIncome(key)
-        let salaryDay = preferences.salaryDay
-        return window.days.flatMap { date in
-            var list = rules.compactMap { $0.occurrence(on: date, calendar: cal) }
-            if let salaryDay, income > 0, SchedulePattern().occurs(on: date, day: salaryDay, calendar: cal) {
-                let id = "pwa-recurring:salary/" + FinanceBackup.dateKey(date)
-                list.append(.init(id: id, date: date, name: "Salary (planned)", category: "Income", kind: .income, cents: income))
-            }
-            return list.filter { !ids.contains($0.id) }
-        }
     }
     private func persist(_ value: WorkspacePreferences) { do { preferencesData = try JSONEncoder().encode(value) } catch { message = error.localizedDescription } }
     private func selectPeriod(_ date: Date) {
@@ -440,9 +427,7 @@ struct RootView: View {
     }
     private func showToday() {
         let today = Date()
-        let current = WorkspacePeriod(month: today, startDay: startDay)
-        let date = current.contains(today) ? today : (Calendar.current.date(byAdding: .day, value: -1, to: current.start) ?? today)
-        selectPeriod(date)
+        selectPeriod(WorkspacePeriod.active(at: today, startDay: startDay).start)
         expandedDay = true
         yearMode = false
     }
@@ -556,7 +541,7 @@ struct RootView: View {
         .alert("Finance", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) { Button("OK") { message = nil } } message: { Text(message ?? "") }
         .task {
             if !period.contains(Date()) { shift(-1) }
-            BudgetStore.synchronizeWidget(startDay: startDay)
+            BudgetStore.refreshWidget(context)
             #if targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("-ChartPreview") {
                 let page = ProcessInfo.processInfo.environment["BUDGET_SCREEN"] ?? "wheel"
@@ -595,13 +580,37 @@ struct RootView: View {
                 }
             }
             if ProcessInfo.processInfo.arguments.contains("-CheckPopulatedLaunch"),
-               entries.count == 400, pending.count >= 392, tab == 1 {
+               entries.count == 400, pending.count >= 392, tab == 1,
+               let report = WidgetBridge.timeline(at: Date()).first,
+               report.left == totals.spendingLeft, report.due == totals.scheduledExpenses,
+               report.spent == totals.actualExpenses {
                 let marker = URL.documentsDirectory.appending(path: "activity-ready")
                 try? Data("loaded".utf8).write(to: marker)
             }
             #endif
         }
-        .onChange(of: startDay) { _, day in BudgetStore.synchronizeWidget(startDay: day) }
+        .onChange(of: startDay) { BudgetStore.refreshWidget(context) }
+        .onChange(of: preferencesData) { BudgetStore.refreshWidget(context) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                BudgetStore.refreshWidget(context)
+                widgetStatus = WidgetBridge.status
+            }
+        }
+        .onOpenURL { url in
+            guard !adding else { return }
+            switch url.absoluteString {
+            case "nativebudget://tracking":
+                showToday()
+                expandedDay = false
+                budgetView = 1
+                tracking = true
+                selectTab(2)
+            case "nativebudget://expense": openAdd(Date())
+            case "nativebudget://income": openAdd(Date(), kind: .income)
+            default: break
+            }
+        }
         .sensoryFeedback(.selection, trigger: tab) { _, _ in haptics }
         .sensoryFeedback(.selection, trigger: budgetView) { _, _ in haptics }
         .sensoryFeedback(.selection, trigger: tracking) { _, _ in haptics }
@@ -2360,10 +2369,10 @@ struct RootView: View {
                 }
                 Divider()
                 Section("Storage") {
-                    if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BudgetStore.group) == nil {
-                        Text("Private device storage. Widget data sharing requires App Group signing.")
-                    } else {
-                        Text("Shared App Group storage is available.")
+                    Text(widgetStatus).onAppear { widgetStatus = WidgetBridge.status }
+                    BudgetAction("Refresh widget", "arrow.clockwise") {
+                        BudgetStore.refreshWidget(context, force: true)
+                        widgetStatus = WidgetBridge.status
                     }
                 }
                 if let old = plans.first(where: { $0.monthKey == key }) {
@@ -2545,7 +2554,7 @@ struct RootView: View {
             importMessage = error.localizedDescription
         }
     }
-    private func save() { do { try context.save(); WidgetCenter.shared.reloadAllTimelines() } catch { context.rollback(); message = error.localizedDescription } }
+    private func save() { do { try context.save(); BudgetStore.refreshWidget(context) } catch { context.rollback(); message = error.localizedDescription } }
 }
 private struct GroupEditor: View {
     @State var group: WorkspaceGroup
