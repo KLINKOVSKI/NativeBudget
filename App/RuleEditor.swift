@@ -100,8 +100,10 @@ struct RuleEditor: View {
                             Text("Suggested").font(.caption).foregroundStyle(theme.muted)
                         }
                         Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                    }.frame(minHeight: 32)
-                }.buttonStyle(BudgetPressStyle())
+                    }.padding(.horizontal, 12).frame(minHeight: 48)
+                        .background(theme.gold.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
+                        .contentShape(Rectangle())
+                }.buttonStyle(BudgetPressStyle()).accessibilityIdentifier("schedule.category")
             }
         }
     }
@@ -389,6 +391,7 @@ private struct ScheduledOccurrenceRow: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(BudgetPressStyle())
+        .accessibilityIdentifier("schedule.occurrence")
         .accessibilityHint("Opens scheduled payment details")
     }
 }

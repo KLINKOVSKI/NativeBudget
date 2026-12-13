@@ -808,26 +808,80 @@ struct AccountSheet: View {
     }
     private var transferring: Bool { action.id == "transfer" }
     private var title: String {
-        if adding { return ["Account name", "What type of account?", "Account balance?"][step] }
-        return transferring ? ["Transfer from?", "Transfer to?", "For what amount?"][step] : "Edit account"
+        if adding { return ["Account name", "What type of account?", "Description", "Account balance?"][step] }
+        return transferring ? ["Transfer from?", "For what amount?", "To which account?", "Review transfer"][step] : "Edit account"
     }
 
     private func move(_ delta: Int) {
         error = nil
-        withAnimation(reduceMotion ? nil : .snappy) { step = min(2, max(0, step + delta)) }
+        withAnimation(reduceMotion ? nil : .snappy) { step = min(3, max(0, step + delta)) }
+    }
+
+    private var nextTitle: String {
+        if transferring && (step == 0 || step == 2) { return "+ Add another account" }
+        if adding && step == 2 && detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Skip" }
+        return (adding || transferring) && step < 3 ? "Continue" : "Save"
     }
 
     private func next() {
-        if transferring && step < 2 {
-            addDestination = true
+        if transferring {
+            switch step {
+            case 0, 2: addDestination = true
+            case 1:
+                guard (try? Money.positive(amount)) != nil else {
+                    error = "Enter a positive amount."
+                    return
+                }
+                move(1)
+            default: save()
+            }
             return
         }
-        guard adding && step < 2 else { save(); return }
+        guard adding && step < 3 else { save(); return }
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             error = "Enter an account name."
             return
         }
         move(1)
+    }
+
+    private var descriptionSuggestions: [String] {
+        switch type {
+        case "Everyday": return ["Checking", "Joint Account", "Cash"]
+        case "Savings": return ["Savings", "Emergency Fund", "Time Deposit"]
+        case "Investments": return ["Brokerage", "Retirement"]
+        default: return []
+        }
+    }
+
+    @ViewBuilder private var transferFields: some View {
+        if step == 0 || step == 2 {
+            let choices = transferAccounts.filter { step == 0 || $0.id != from }
+            if choices.isEmpty {
+                VStack(spacing: 16) {
+                    Image(systemName: "wallet.bifold").font(.system(size: 46)).foregroundStyle(theme.gold)
+                    Text("Add another account to make a transfer.").foregroundStyle(theme.muted)
+                    BudgetAction("Add an account", "plus") { addDestination = true }
+                }.padding(.vertical, 44)
+            } else {
+                AccountSelector(accounts: choices, book: book, theme: theme, list: $accountList) { account in
+                    if step == 0 { from = account.id; to = "" } else { to = account.id }
+                    move(1)
+                }
+            }
+        } else if step == 1 {
+            TextField("0 €", text: $amount).textFieldStyle(.plain).keyboardType(.decimalPad)
+                .font(.system(size: 54, weight: .heavy, design: .rounded))
+                .foregroundStyle(theme.gold).multilineTextAlignment(.center)
+                .frame(minHeight: 190).accessibilityLabel("Transfer amount")
+        } else {
+            EditorPanel(theme: theme) {
+                LabeledContent("From", value: transferAccounts.first { $0.id == from }?.name ?? "")
+                LabeledContent("To", value: transferAccounts.first { $0.id == to }?.name ?? "")
+                LabeledContent("Amount", value: Money.format((try? Money.positive(amount)) ?? 0)).font(.headline)
+                BudgetDateField(title: "Date", selection: $date, latest: Date())
+            }
+        }
     }
 
     private var types: some View {
@@ -836,7 +890,7 @@ struct AccountSheet: View {
         return LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 12) {
             ForEach(names.indices, id: \.self) { index in
                 let selected = names[index] == type
-                Button { type = names[index] } label: {
+                Button { withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { type = names[index] } } label: {
                     VStack(spacing: 12) {
                         Image(systemName: icons[index]).font(.title2).frame(width: 50, height: 50)
                             .background(.white.opacity(0.2), in: RoundedRectangle(cornerRadius: 14))
@@ -850,27 +904,11 @@ struct AccountSheet: View {
     }
 
     var body: some View {
-        EditorPage(title: title, theme: theme, progress: adding || transferring ? (step + 1, 3) : nil,
+        EditorPage(title: title, theme: theme, progress: adding || transferring ? (step + 1, 4) : nil,
                    back: step > 0 ? { move(-1) } : nil, close: { dismiss() },
-                   actionTitle: step < 2 && transferring ? "+ Add another account" : adding && step < 2 ? "Continue" : "Save", action: next) {
-            if case .transfer = action {
-                if step < 2 {
-                    AccountSelector(accounts: transferAccounts.filter { step == 0 || $0.id != from },
-                                    book: book, theme: theme, list: $accountList) { account in
-                        if step == 0 { from = account.id } else { to = account.id }
-                        move(1)
-                    }
-                    if transferAccounts.count <= step {
-                        Text("Add another account to make a transfer.").foregroundStyle(theme.muted)
-                    }
-                } else {
-                    EditorPanel(theme: theme) {
-                        LabeledContent("From", value: transferAccounts.first { $0.id == from }?.name ?? "")
-                        LabeledContent("To", value: transferAccounts.first { $0.id == to }?.name ?? "")
-                        TextField("Amount (€)", text: $amount).keyboardType(.decimalPad).font(.title2)
-                        BudgetDateField(title: "Date", selection: $date, latest: Date())
-                    }
-                }
+                   actionTitle: nextTitle, action: next) {
+            if transferring {
+                transferFields
             } else {
                 if !adding || step == 0 {
                     if case .edit(let account) = action {
@@ -899,11 +937,17 @@ struct AccountSheet: View {
                     }
                 }
                 if !adding || step == 1 { types }
-                if !adding || step == 2 {
+                if adding && step == 2 {
+                    TextField("Description (optional)", text: $detail)
+                    ForEach(descriptionSuggestions, id: \.self) { suggestion in
+                        BudgetAction(suggestion, "pencil") { detail = suggestion; next() }
+                    }
+                }
+                if !adding || step == 3 {
                     EditorPanel(theme: theme) {
                         TextField("0 €", text: $amount).keyboardType(.numbersAndPunctuation)
                             .font(.largeTitle.bold()).multilineTextAlignment(.center).foregroundStyle(theme.gold)
-                        TextField("Description (optional)", text: $detail)
+                        if !adding { TextField("Description (optional)", text: $detail) }
                         Toggle("Hide from Activity", isOn: $hidden).toggleStyle(BudgetSwitch(theme: theme))
                         if hidden { Text("Included in wealth and available in Wealth → Accounts.").font(.footnote) }
                         BudgetDateField(title: "Opening month", selection: $date, monthOnly: true)

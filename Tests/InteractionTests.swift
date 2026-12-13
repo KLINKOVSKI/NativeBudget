@@ -44,7 +44,36 @@ final class InteractionTests: XCTestCase {
         tap(app, "Transfer")
         check(app, "Transfer from?", "transfer")
         tap(app, "account.pick.cash")
-        check(app, "Transfer to?", "transfer-destination")
+        check(app, "For what amount?", "transfer-amount")
+        let amount = app.textFields["Transfer amount"].firstMatch
+        amount.tap()
+        amount.typeText("5")
+        tap(app, "Continue")
+        check(app, "To which account?", "transfer-destination")
+        tap(app, "Add an account")
+        check(app, "Account name", "account")
+        tap(app, "Checking")
+        check(app, "What type of account?", "account-type")
+        tap(app, "Continue")
+        check(app, "Description", "account-description")
+        tap(app, "Skip")
+        check(app, "Account balance?", "account-balance")
+    }
+
+    @MainActor func testScheduleAndCategory() {
+        let app = launch("activity")
+        tap(app, "schedule.occurrence")
+        check(app, "To confirm", "scheduled-detail")
+        tap(app, "Edit recurring schedule")
+        check(app, "Edit recurring item", "schedule-edit")
+        tap(app, "Continue")
+        check(app, "Set the schedule", "schedule-month")
+        tap(app, "Weekly")
+        XCTAssertTrue(app.buttons["Weekly"].firstMatch.isSelected)
+        capture("schedule-week")
+        tap(app, "Back")
+        tap(app, "schedule.category")
+        check(app, "Choose a category", "schedule-category")
     }
 
     @MainActor func testBudgetPagesAndCalendar() {

@@ -699,6 +699,7 @@ struct EditorChoices<Value: Hashable>: View {
                 } label: {
                     Text(title).font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(theme.surface.opacity(0.52), in: RoundedRectangle(cornerRadius: 18))
                         .contentShape(Rectangle())
                         .background { SlidingHighlight(active: selected, namespace: highlight, color: theme.surface) }
                         .foregroundStyle(selected ? theme.ink : theme.muted)

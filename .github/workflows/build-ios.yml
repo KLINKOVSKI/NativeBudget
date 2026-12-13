@@ -109,7 +109,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             previews="wheel flow activity wealth goals loans projection calendar year tracking forecast stats stats-day stats-filters expense income amount details categories optional account edit-account transfer recurring filters settings groups period plan backup imports trips"
           fi
-          for chart in $previews; do
+          for chart in $previews transaction-edit group-edit; do
             SIMCTL_CHILD_BUDGET_SCREEN="$chart" xcrun simctl launch "$DEVICE" "$ID" -ChartPreview
             if [[ "$chart" == wheel ]]; then sleep 16; else sleep 8; fi
             xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/charts/$chart.png"

@@ -581,6 +581,8 @@ struct RootView: View {
                 case "transfer": accountAction = .transfer
                 case "account": accountAction = .add
                 case "recurring": openRule()
+                case "transaction-edit": editEntry = entries.first
+                case "group-edit": editGroup = prefs.groups.first
                 case "settings": showSettings = true
                 case "groups": showGroups = true
                 case "period": editingPeriod = true
@@ -1462,7 +1464,9 @@ struct RootView: View {
                                 .frame(maxWidth: .infinity).scaleEffect(x: 1, y: 0.48)
                             Text(Money.format(net)).bold().foregroundStyle(net < 0 ? theme.negative : theme.positive)
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(theme.muted)
-                        }.frame(minHeight: 44)
+                        }.padding(.horizontal, 10).frame(minHeight: 48)
+                            .background(theme.gold.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+                            .contentShape(Rectangle())
                     }.buttonStyle(BudgetPressStyle())
                     if index < 12 { Divider() }
                 }
@@ -1603,6 +1607,32 @@ struct RootView: View {
         count == 1 ? "Show 1 transaction" : "Show \(count) transactions"
     }
 
+    private var activityTypeButtons: some View {
+        let kinds: [(String, String, String, Color)] = [
+            ("income", "Income", "arrow.down.right", theme.positive),
+            ("expense", "Expense", "arrow.up.right", theme.negative),
+            ("transfer", "Transfer", "arrow.left.arrow.right", theme.gold),
+            ("savings", "Savings", "banknote", theme.positive),
+            ("investment", "Investment", "chart.line.uptrend.xyaxis", .teal),
+            ("", "All", "square.grid.2x2", theme.deep)
+        ]
+        return LazyVGrid(columns: [.init(.adaptive(minimum: 94), spacing: 8)], spacing: 8) {
+            ForEach(kinds, id: \.0) { key, title, icon, color in
+                let active = key == activityType
+                Button { withAnimation(motion) { activityType = active ? "" : key } } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: active ? "checkmark" : icon).accessibilityHidden(true)
+                        Text(title).minimumScaleFactor(0.8)
+                    }.font(.caption.bold()).foregroundStyle(active ? Color.white : color)
+                        .padding(.horizontal, 3).frame(maxWidth: .infinity, minHeight: 46)
+                        .background(active ? color : color.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+                        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(color.opacity(0.22)).allowsHitTesting(false) }
+                        .contentShape(Rectangle())
+                }.buttonStyle(BudgetPressStyle()).accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }
+    }
+
     private var activity: some View {
         let accounts = book
         let range = activityRange
@@ -1692,7 +1722,7 @@ struct RootView: View {
             EditorPage(title: "Filters", theme: theme, close: { showActivityFilters = false },
                        actionTitle: transactionCountLabel(filtered.count + transfers.count), action: { showActivityFilters = false }) {
                 Text("Type").font(.headline)
-                EditorChoices(options: [("", "All"), ("income", "Income"), ("expense", "Expense"), ("transfer", "Transfer"), ("savings", "Savings"), ("investment", "Investment")], selection: $activityType, theme: theme)
+                activityTypeButtons
                     .onChange(of: activityType) { _, kind in
                         if kind == "transfer" { activityScope = LedgerScope() }
                         if !kind.isEmpty && kind != "expense" { refundsOnly = false }
