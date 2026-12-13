@@ -139,8 +139,7 @@ struct EntryEditor: View {
         }
         .task {
             do {
-                let state = try BudgetStore.currentBackup(context).state
-                trips = (state["trips"] as? [[String: Any]] ?? []).map { $0.compactMapValues { $0 as? String } }
+                trips = try BudgetStore.currentBackup(context).tripFilters
                 guard existing == nil else { return }
                 history = try BudgetStore.merchantHistory(context)
                 accounts = try loadAccounts()
@@ -621,11 +620,11 @@ struct EditorPage<Content: View>: View {
                 control("Close", icon: "xmark", action: close)
             }.padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 8)
             if !title.isEmpty {
-            Text(title)
-                .font(.system(.title, design: .rounded, weight: .heavy))
-                .accessibilityAddTraits(.isHeader)
-                .frame(maxWidth: .infinity, alignment: title == "For what amount?" ? .center : .leading)
-                .padding(.horizontal, 18).padding(.bottom, 12)
+                Text(title)
+                    .font(.system(.title, design: .rounded, weight: .heavy))
+                    .accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: title == "For what amount?" ? .center : .leading)
+                    .padding(.horizontal, 18).padding(.bottom, 12)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16, content: content)
@@ -644,13 +643,13 @@ struct EditorPage<Content: View>: View {
                             .background(theme.border, in: Capsule())
                     }.buttonStyle(BudgetPressStyle())
                 }
-            Button { movingBack = false; action() } label: {
-                Text(actionTitle).font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 50)
-                    .foregroundStyle(.white)
-                    .background(progress != nil && (actionTitle == "Continue" || actionTitle.hasPrefix("+")) ? theme.gold : theme.deep, in: Capsule())
-            }
-            .buttonStyle(BudgetPressStyle())
+                Button { movingBack = false; action() } label: {
+                    Text(actionTitle).font(.headline).multilineTextAlignment(.center).minimumScaleFactor(0.75)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .foregroundStyle(.white)
+                        .background(progress != nil && (actionTitle == "Continue" || actionTitle.hasPrefix("+")) ? theme.gold : theme.deep, in: Capsule())
+                }
+                .buttonStyle(BudgetPressStyle())
             }
             .padding(.horizontal, 18).padding(.vertical, 10)
             .frame(maxWidth: 615)

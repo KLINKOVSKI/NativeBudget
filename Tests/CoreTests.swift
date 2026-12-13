@@ -157,7 +157,10 @@ import Foundation
         precondition(scope.filtered(mixed, groups: [group])?.cents == 1200)
         precondition(LedgerScope(groupID: group.id.uuidString, category: "Books").filtered(mixed, groups: [group]) == nil)
         let trip = [["start": "2026-12-12", "end": "2026-12-13", "tag": "ski"]]
-        precondition(!LedgerScope(tripsOnly: true).includesTrip(mixed, trips: trip))
+        var backup = FinanceBackup()
+        backup.state["settings"] = ["trips": trip]
+        precondition(backup.tripFilters == trip)
+        precondition(!LedgerScope(tripsOnly: true).includesTrip(mixed, trips: backup.tripFilters))
         mixed.notes = "Ski trip"
         precondition(LedgerScope(tripsOnly: true).includesTrip(mixed, trips: trip))
         let december = WorkspacePeriod(month: mixed.date, startDay: 1)

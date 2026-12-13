@@ -127,6 +127,11 @@ struct FinanceBackup {
         return try JSONSerialization.data(withJSONObject: envelope, options: [.prettyPrinted, .sortedKeys])
     }
 
+    var tripFilters: [[String: String]] {
+        let rows = settings()["trips"] ?? state["trips"]
+        return (rows as? [[String: Any]] ?? []).map { $0.compactMapValues { $0 as? String } }
+    }
+
     private func settings() -> [String: Any] { state["settings"] as? [String: Any] ?? [:] }
     var periodStart: Int { min(31, max(1, (settings()["budgetStartDay"] as? NSNumber)?.intValue ?? 1)) }
     var theme: String { settings()["theme"] as? String ?? "cream" }

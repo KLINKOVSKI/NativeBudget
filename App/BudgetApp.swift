@@ -23,6 +23,8 @@ import SwiftData
             let context = ModelContext(preview)
             var backup = FinanceBackup()
             try backup.saveAccount(.init(id: "cash", name: "Cash", type: "Everyday", opening: 10000, start: key))
+            backup.state["settings"] = ["trips": [["name": "Weekend", "id": "weekend", "start": key + "-01",
+                                                   "end": key + "-28", "budget": 180.0]]]
             backup.state["goals"] = [["id": "sample", "name": "Build an emergency fund", "target": 500.0,
                                        "monthly": 411.0, "nativeNetWorth": true]]
             context.insert(StoredFinanceBackup(document: try backup.encoded()))

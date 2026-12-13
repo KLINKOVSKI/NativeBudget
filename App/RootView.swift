@@ -487,6 +487,9 @@ struct RootView: View {
                 case "loans": tab = 0; goalPage = .loans
                 case "projection": tab = 0; goalPage = .projection
                 case "stats": tab = 3
+                case "stats-day": tab = 3; statsSelection = Calendar.current.startOfDay(for: Date())
+                case "stats-income": tab = 3; statsIncome = true
+                case "income": openAdd(Date(), kind: .income)
                 case "calendar": tab = 2; budgetView = 0; expandedDay = true
                 case "forecast": tab = 2; budgetView = 2
                 case "tracking": tab = 2; tracking = true
@@ -502,7 +505,7 @@ struct RootView: View {
                 case "settings": showSettings = true
                 case "groups": showGroups = true
                 case "period": editingPeriod = true
-                case "plan": quickPlan = true
+                case "plan": tab = 2; quickPlan = true
                 case "backup": showBackups = true
                 case "imports": showWallet = true
                 case "trips": planningSection = .trips
@@ -867,7 +870,17 @@ struct RootView: View {
                                value: Money.format(totals.spendingLimit)).font(.subheadline.bold())
 
             }
-            HStack(spacing:7) { if tracking { metric("Expenses",totals.actualExpenses,theme.negative); metric("Upcoming",totals.scheduledExpenses,theme.negative); metric("Remaining",totals.spendingLeft,totals.spendingLeft < 0 ? theme.negative : theme.positive) } else { metric("Expenses",totals.plannedExpenses,theme.negative); metric("Savings & free",center,theme.positive) } }
+            HStack(spacing: 7) {
+                if tracking {
+                    metric("Expenses", summary.actualExpenses, theme.negative)
+                    metric("Upcoming", summary.scheduledExpenses, theme.negative)
+                    metric("Remaining", summary.spendingLeft, summary.spendingLeft < 0 ? theme.negative : theme.positive)
+                } else {
+                    let spent = income > 0 ? (Double(summary.plannedExpenses) / Double(income)).formatted(.percent.precision(.fractionLength(0))) : "—"
+                    metric("Expenses (\(spent))", summary.plannedExpenses, theme.negative)
+                    metric("Savings & free (\(percent))", center, center < 0 ? theme.negative : theme.positive)
+                }
+            }
             if tracking {
                 balanceStrip([(totals.actualExpenses, theme.negative), (totals.scheduledExpenses, theme.negative.opacity(0.45)),
                               (max(0, totals.spendingLeft), theme.border)], pendingIndex: 1)
@@ -1459,13 +1472,16 @@ struct RootView: View {
         }
     }
 
+    private func transactionCountLabel(_ count: Int) -> String {
+        count == 1 ? "Show 1 transaction" : "Show \(count) transactions"
+    }
+
     private var activity: some View {
         let accounts = book
         let range = activityRange
         let current = entries.filter { range.contains($0.date) }
         let groups = prefs.groups
         let transfers = matchingTransfers(accounts, range: range)
-        let uncategorized = current.filter { $0.needsCategory }
         let categories = Set(current.flatMap { $0.value.filterCategories }).sorted()
         let filtered = current.filter { entry in
             activityScope.filtered(entry.value, groups: groups) != nil &&
@@ -1474,6 +1490,7 @@ struct RootView: View {
             (!refundsOnly || (entry.kindRaw == "expense" && entry.cents < 0)) &&
             (search.isEmpty || ([entry.merchant, entry.category, entry.notes ?? ""] + entry.value.filterCategories).contains { $0.localizedCaseInsensitiveContains(search) })
         }
+        let uncategorized = filtered.filter { $0.needsCategory }
         func total(_ kind: EntryKind) -> Int64 {
             filtered.filter { $0.kindRaw == kind.rawValue }.reduce(0) { $0 + (activityScope.filtered($1.value, groups: groups)?.cents ?? 0) }
         }
@@ -1546,7 +1563,7 @@ struct RootView: View {
         }
         .sheet(isPresented: $showActivityFilters) {
             EditorPage(title: "Filters", theme: theme, close: { showActivityFilters = false },
-                       actionTitle: "Show \(filtered.count + transfers.count) transactions", action: { showActivityFilters = false }) {
+                       actionTitle: transactionCountLabel(filtered.count + transfers.count), action: { showActivityFilters = false }) {
                 Text("Type").font(.headline)
                 EditorChoices(options: [("", "All"), ("income", "Income"), ("expense", "Expense"), ("transfer", "Transfer"), ("savings", "Savings"), ("investment", "Investment")], selection: $activityType, theme: theme)
                     .onChange(of: activityType) { _, kind in
@@ -1574,8 +1591,8 @@ struct RootView: View {
                 if activityType != "transfer" {
                     BudgetChoice(title: "Group", selection: $activityScope.groupID,
                                  options: [("", "All groups")] + groups.map { ($0.id.uuidString, $0.name) })
-                BudgetChoice(title: "Category", selection: $activityScope.category,
-                             options: [("", "All categories")] + categories.map { ($0, $0) })
+                    BudgetChoice(title: "Category", selection: $activityScope.category,
+                                 options: [("", "All categories")] + categories.map { ($0, $0) })
                     HStack {
                         metric("Income", total(.income), theme.positive)
                         metric("Expenses", total(.expense), theme.negative)
@@ -1667,12 +1684,12 @@ struct RootView: View {
 
     private var tripsForStats: [[String: String]] {
         guard let data = documents.first?.document, let backup = try? FinanceBackup(data: data) else { return [] }
-        return (backup.state["trips"] as? [[String: Any]] ?? []).map { $0.compactMapValues { $0 as? String } }
+        return backup.tripFilters
     }
 
     private func statsFilters(groups: [WorkspaceGroup], trips: [[String: String]], categories: [String], count: Int) -> some View {
         EditorPage(title: "Filter", theme: theme, close: { showStatsFilters = false },
-                   actionTitle: "Show \(count) transactions", action: { showStatsFilters = false }) {
+                   actionTitle: transactionCountLabel(count), action: { showStatsFilters = false }) {
             if !statsIncome {
                 if !trips.isEmpty {
                     Toggle("Trips only", isOn: $statsScope.tripsOnly)
@@ -1785,7 +1802,7 @@ struct RootView: View {
             if let date = statsSelection, let items = buckets[date] {
                 card {
                     let largest = max(1.0, items.map { abs(Double($0.cents)) }.max() ?? 1)
-                    LabeledContent(date.formatted(date: .abbreviated, time: .omitted), value: Money.format(items.reduce(0) { $0 + $1.cents })).font(.headline)
+                    LabeledContent(unit == .month ? date.formatted(.dateTime.month(.wide).year()) : date.formatted(date: .abbreviated, time: .omitted), value: Money.format(items.reduce(0) { $0 + $1.cents })).font(.headline)
                     ForEach(items, id: \.id) { value in
                         if let entry = candidates.first(where: { $0.id == value.id }) {
                             Button { editEntry = entry } label: {

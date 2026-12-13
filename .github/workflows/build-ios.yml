@@ -81,7 +81,7 @@ jobs:
           ID=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
           xcrun simctl install "$DEVICE" "$APP"
           mkdir -p "$RUNNER_TEMP/charts"
-          for chart in wheel flow activity wealth goals loans projection calendar year tracking forecast stats stats-filters expense amount details categories optional account edit-account transfer recurring filters settings groups period plan backup imports trips; do
+          for chart in wheel flow activity wealth goals loans projection calendar year tracking forecast stats stats-day stats-income stats-filters expense income amount details categories optional account edit-account transfer recurring filters settings groups period plan backup imports trips; do
             SIMCTL_CHILD_BUDGET_SCREEN="$chart" xcrun simctl launch "$DEVICE" "$ID" -ChartPreview
             if [[ "$chart" == wheel ]]; then sleep 16; else sleep 8; fi
             xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/charts/$chart.png"
