@@ -84,7 +84,7 @@ Observed in Kakeibo on the emulator with a test ledger. These are reference beha
 
 ## December 13 live emulator comparison
 
-The Android comparison used the signed-in emulator and the iOS source. It was not a side-by-side iPhone test. No new reference transactions or accounts were saved.
+On the Groceries detail screen, €350 less €31.29 posted shows €318.71 before outstanding payments. NativeBudget also retains the after-schedule figure. The Android comparison used the signed-in emulator and the iOS source. It was not a side-by-side iPhone test. No new reference transactions or accounts were saved.
 
 | Reference screen | Changes in NativeBudget | Still different or unverified |
 | --- | --- | --- |
@@ -92,7 +92,7 @@ The Android comparison used the signed-in emulator and the iOS source. It was no
 | Goals, Loans, Projection | Taller goal covers, Details toggle with monthly estimate, loan empty state, page titles | Projection assumptions and loan editor are native. No photo library or inflation range. |
 | Activity | Total wealth, quick actions, account-first entry with card/list options, prominent amount, three-column categories, search, filter sheet, overdue confirmations before upcoming and recorded items | Filters use existing monthly periods. Transfer setup, pay later, reimbursements, trips and recurring entry shortcuts still differ. |
 | Accounts | Name suggestions, account type tiles and opening balance steps, retained verified save | Local EUR only. No bank logo catalogue, separate description or bank linking. |
-| Budget, Calendar, Forecast | Expand or collapse a selected day, color net activity, cash and yearly strips, two-color plan summary, status dots, recurring weekday chips and pending detail | Month and day controls are separate. Forecast uses the current assigned-account model. |
+| Budget, Calendar, Forecast | Expand or collapse a selected day, color net activity, cash and yearly strips, two-color plan summary, status dots, weekday and month grids, pending detail, period save/cancel and tappable group transactions | Month and day controls are separate. Forecast uses the current assigned-account model. |
 | Stats | Monday through Sunday, week/year stepping, daily average, income color, empty state and bar transaction detail | Category ring remains. No reference tutorial, group treemap or comparison with last period. |
 | Settings | Reviewed My Kakeibo and My data. Kept local controls, Shortcut and backup paths. | No account, notification or privacy settings were changed. No deletion or paid actions tested. |
 

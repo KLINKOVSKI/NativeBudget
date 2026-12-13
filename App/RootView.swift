@@ -267,6 +267,9 @@ struct RootView: View {
     @State private var groupKind = EntryKind.expense
     @State private var groupSearch = ""
     @State private var editingPeriod = false
+    @State private var draftStart = 1
+    @State private var calendarMonth = true
+    @State private var groupEntry: StoredEntry?
     @State private var showFlow = false
     @State private var statsIncome = false
     @State private var quickPlan = false
@@ -409,6 +412,9 @@ struct RootView: View {
         .sheet(item: $editGroup) { group in groupEditor(group) }
         .sheet(item: $detailGroup) { row in
             groupDetail(row)
+                .sheet(item: $groupEntry) { entry in
+                    EntryEditor(date: entry.date, existing: entry, categoryHistory: categoryHistory)
+                }
                 .sheet(item: $groupSchedule) { group in
                     RuleEditor(initialKind: group.kind, initialDate: defaultDate,
                                initialCategory: group.categories.first ?? group.name, categoryHistory: categoryHistory)
@@ -556,7 +562,11 @@ struct RootView: View {
             .padding(4).background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
             .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.2)) }
             if budgetView == 1 {
-                Button { editingPeriod = true } label: {
+                Button {
+                    draftStart = startDay
+                    calendarMonth = startDay == 1
+                    editingPeriod = true
+                } label: {
                     Label(periodRange.formatted(.interval.day().month(.abbreviated)), systemImage: "chevron.down")
                         .font(.caption.weight(.semibold)).padding(.horizontal, 13)
                         .frame(minHeight: 34)
@@ -1676,11 +1686,45 @@ struct RootView: View {
         return NavigationStack {
             ScrollView {
                 VStack(alignment:.leading,spacing:16) {
-                    card { Text(tracking ? "USED" : "MONTHLY BUDGET").font(.caption.weight(.bold)).foregroundStyle(theme.muted); Text(Money.format(tracking ? row.actual : row.planned)).font(.largeTitle.bold()).foregroundStyle(color); ProgressView(value:row.planned > 0 ? min(1,max(0,Double(row.actual)/Double(row.planned))) : 0).tint(color); Text("\(Money.format(row.planned-row.actual-row.upcoming)) remaining after scheduled payments").font(.caption).foregroundStyle(theme.muted) }
+                    card {
+                        Text(tracking ? "USED" : "MONTHLY BUDGET").font(.caption.bold()).foregroundStyle(theme.muted)
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(Money.format(tracking ? row.actual : row.planned)).font(.title.bold())
+                            if tracking { Text("/ " + Money.format(row.planned)).foregroundStyle(theme.muted) }
+                        }
+                        ProgressView(value: row.planned > 0 ? min(1, max(0, Double(row.actual) / Double(row.planned))) : 0).tint(color)
+                        let remaining = row.planned - row.actual
+                        Text("\(Money.format(remaining)) left before scheduled payments")
+                            .font(.caption.bold()).foregroundStyle(remaining < 0 ? theme.negative : theme.positive)
+                        if row.upcoming != 0 {
+                            Text("\(Money.format(remaining - row.upcoming)) after scheduled payments")
+                                .font(.caption).foregroundStyle(theme.muted)
+                        }
+                    }
+                    heading("This month's transactions", row.actual)
+                    card {
+                        if matches.isEmpty { Text("No spending this period.").foregroundStyle(theme.muted) }
+                        ForEach(matches) { entry in
+                            let parts = entry.value.expenseContributions.filter { group.matches(.expense, $0.category) }
+                            let amount = entry.kindRaw == "expense" ? parts.reduce(Int64(0)) { $0 + $1.cents } : entry.cents
+                            Button { groupEntry = entry } label: {
+                                VStack(alignment: .leading) {
+                                    HStack {
+                                        Text(entry.merchant).font(.subheadline.bold())
+                                        Spacer()
+                                        Text(Money.format(amount)).font(.subheadline.bold())
+                                    }
+                                    Text(entry.date.formatted(date: .abbreviated, time: .omitted)).font(.caption)
+                                    if row.actual != 0 {
+                                        ProgressView(value: min(1, abs(Double(amount) / Double(row.actual)))).tint(color)
+                                    }
+                                }.frame(minHeight: 56)
+                            }
+                            Divider()
+                        }
+                    }
                     heading("Budget categories")
                     card { ForEach(group.categories,id:\.self) { category in HStack { Text(category); Spacer(); Text(Money.format(categoryAmount(category, entries: matches))).bold() } } }
-                    heading("This month's transactions",row.actual)
-                    card { if matches.isEmpty { Text("No spending this period.").foregroundStyle(theme.muted) }; ForEach(matches) { entry in EntryRow(entry:entry); Divider() } }
                     heading("Scheduled payments")
                     if row.id != "reserve" {
                         Button { groupSchedule = group } label: {
@@ -1693,15 +1737,30 @@ struct RootView: View {
         }
     }
     private var periodEditor: some View {
-        EditorPage(title: "Budget period", theme: theme, close: { editingPeriod = false },
-                   actionTitle: "Done", action: { editingPeriod = false }) {
-            EditorPanel(theme: theme) {
-                Text("Start day of each month").font(.headline)
-                EditorChoices(options: (1...31).map { ($0, String($0)) }, selection: $startDay, theme: theme)
-                Text("Uses the last day in shorter months.").font(.footnote).foregroundStyle(theme.muted)
+        EditorPage(title: "When my month starts", theme: theme, close: { editingPeriod = false },
+                   actionTitle: "Save", action: {
+            startDay = calendarMonth ? 1 : draftStart
+            selectedDay = defaultDate
+            expandedDay = false
+            editingPeriod = false
+        }) {
+            Text("Pick the day your budget month starts.")
+            Toggle("From the first to the last day of the month", isOn: $calendarMonth)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 7), spacing: 5) {
+                ForEach(1...31, id: \.self) { day in
+                    let active = (calendarMonth ? 1 : draftStart) == day
+                    Button { draftStart = day } label: {
+                        Text(String(day)).font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 46)
+                            .foregroundStyle(active ? Color.white : theme.ink)
+                            .background(active ? theme.gold : theme.surface, in: RoundedRectangle(cornerRadius: 9))
+                    }.buttonStyle(BudgetPressStyle(minimumWidth: 0)).disabled(calendarMonth)
+                        .accessibilityAddTraits(active ? .isSelected : [])
+                }
             }
-        }
-        .presentationDetents([.medium, .large])
+            Text(calendarMonth ? "Calendar month, first to last day" : "Uses the last day in shorter months.")
+                .font(.subheadline.bold()).foregroundStyle(theme.gold).frame(maxWidth: .infinity)
+            Button("Cancel") { editingPeriod = false }.frame(maxWidth: .infinity)
+        }.presentationDetents([.height(620), .large])
     }
 
     private var groupsManager: some View {
