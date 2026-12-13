@@ -360,7 +360,7 @@ private struct ScheduledOccurrenceRow: View {
 
     var body: some View {
         let color = incoming ? theme.positive : theme.negative
-        Button(action: select) label: {
+        Button(action: select) {
             HStack(spacing: 12) {
                 PaymentBadge(item: item, theme: theme, size: 36)
                     .overlay(alignment: .topTrailing) {
