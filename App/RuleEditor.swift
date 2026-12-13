@@ -357,18 +357,29 @@ private struct ScheduledOccurrenceRow: View {
     private var incoming: Bool { item.kind == .income }
     private var due: Bool { Calendar.current.startOfDay(for: item.date) < Calendar.current.startOfDay(for: Date()) }
     private var signedAmount: String { (incoming ? "+" : "−") + Money.format(item.cents) }
+    private var dayLabel: String {
+        if due { return "Tap to confirm" }
+        if Calendar.current.isDateInToday(item.date) { return "Today" }
+        if Calendar.current.isDateInTomorrow(item.date) { return "Tomorrow" }
+        return item.date.formatted(.dateTime.day().month(.abbreviated))
+    }
 
     var body: some View {
         let color = incoming ? theme.positive : theme.negative
         Button(action: select) {
             HStack(spacing: 12) {
                 PaymentBadge(item: item, theme: theme, size: 36)
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(theme.muted).padding(2).background(theme.surface, in: Circle())
+                            .offset(x: 4, y: 3)
+                    }
                     .overlay(alignment: .topTrailing) {
                         if due { Circle().fill(theme.negative).frame(width: 9, height: 9).offset(x: 3, y: -3) }
                     }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.name).font(.subheadline.bold())
-                    Text(due ? "Tap to confirm" : item.date.formatted(.dateTime.day().month(.abbreviated)))
+                    Text(dayLabel)
                         .font(.caption).foregroundStyle(theme.muted)
                 }
                 Spacer(minLength: 0)
@@ -400,9 +411,15 @@ private struct ScheduledPaymentDetails: View {
     @State private var accountID = ""
     @State private var recordToday = false
 
+    private var confirmation: String {
+        let day = recordToday ? Date() : item.date
+        let display = Calendar.current.isDateInToday(day) ? "today" : day.formatted(.dateTime.day().month(.abbreviated))
+        return (incoming ? "Record income " : "Record payment ") + display + " · " + Money.format(item.cents)
+    }
+
     var body: some View {
         EditorPage(title: "", theme: theme, close: { dismiss() },
-                   actionTitle: (incoming ? "Record income · " : "Record payment · ") + Money.format(item.cents), action: record) {
+                   actionTitle: confirmation, action: record) {
             VStack(spacing: 18) {
                 PaymentBadge(item: item, theme: theme, size: 82)
                 Text(item.name).font(.title2.bold())

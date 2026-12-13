@@ -15,7 +15,7 @@ struct EntryEditor: View {
     @AppStorage("workspaceTheme") private var themeName = "Cream"
     @State private var step = 0
     @State private var accounts = AccountBook()
-    @State private var accountList = false
+    @AppStorage("accountListDisplay") private var accountList = true
     @State private var addAccount = false
     private var firstStep: Int { accounts.accounts.isEmpty || existing != nil ? 0 : -1 }
     @State private var accountID = ""
@@ -101,7 +101,7 @@ struct EntryEditor: View {
     var body: some View {
         EditorPage(title: title, theme: theme, progress: existing == nil ? (step + 1 - firstStep, 3 - firstStep) : nil,
                    back: step == firstStep ? nil : goBack, close: { dismiss() },
-                   actionTitle: existing == nil && step < 2 ? "Continue" : existing == nil ? "Add " + kind.title.lowercased() : "Save transaction", action: advance) {
+                   actionTitle: step == -1 ? "+ Add another account" : existing == nil && step < 2 ? "Continue" : existing == nil ? "Add " + kind.title.lowercased() : "Save transaction", action: { if step == -1 { addAccount = true } else { advance() } }) {
             if step == -1 { accountStep }
             if existing != nil { transactionFields }
             if existing == nil && step == 0 {
@@ -139,11 +139,20 @@ struct EntryEditor: View {
         }
         .task {
             do {
-                let state = try BudgetStore.currentBackup(context).state
-                trips = (state["trips"] as? [[String: Any]] ?? []).map { $0.compactMapValues { $0 as? String } }
+                trips = try BudgetStore.currentBackup(context).tripFilters
                 guard existing == nil else { return }
                 history = try BudgetStore.merchantHistory(context)
                 accounts = try loadAccounts()
+                #if targetEnvironment(simulator)
+                if let page = ProcessInfo.processInfo.environment["BUDGET_SCREEN"],
+                   ["amount", "details", "optional", "categories"].contains(page) {
+                    accountID = "cash"
+                    step = page == "amount" ? 0 : page == "optional" ? 2 : 1
+                    if step > 0 { amount = "11.29"; merchant = "Groceries"; chooseCategory("Groceries") }
+                    showCategories = page == "categories"
+                    return
+                }
+                #endif
                 if !accounts.accounts.isEmpty && step == 0 && amount.isEmpty {
                     step = -1
                     if accountID.isEmpty { accountID = accounts.accounts.first(where: { $0.cash })?.id ?? "" }
@@ -172,27 +181,15 @@ struct EntryEditor: View {
 
     private var accountStep: some View {
         VStack(spacing: 18) {
-            BudgetSegments("Display", selection: $accountList, options: [(false, "Cards"), (true, "List")])
-            ForEach(accounts.accounts) { account in
-                Button { accountID = account.id } label: {
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(account.name).font(.headline)
-                            if !accountList { Spacer(minLength: 54) }
-                            Text(Money.format(accounts.balance(account, through: FinanceBackup.dateKey(Date()))))
-                                .font(.title3.bold())
-                        }
-                        Spacer()
-                        Image(systemName: account.id == accountID ? "checkmark.circle.fill" : "circle")
-                    }.padding(18).foregroundStyle(.white)
-                        .background(account.id == accountID ? theme.deep : theme.muted, in: RoundedRectangle(cornerRadius: 18))
-                }.accessibilityAddTraits(account.id == accountID ? .isSelected : [])
+            AccountSelector(accounts: accounts.accounts, book: accounts, theme: theme, list: $accountList) { account in
+                accountID = account.id
+                advance()
             }
-            Button { accountID = "" } label: {
+            Button { accountID = ""; advance() } label: {
                 Label("Unassigned", systemImage: accountID.isEmpty ? "checkmark.circle.fill" : "circle")
                     .frame(maxWidth: .infinity, minHeight: 48)
             }
-            Button("Add another account", systemImage: "plus") { addAccount = true }
+
         }.sheet(isPresented: $addAccount, onDismiss: {
             do { accounts = try loadAccounts() } catch { self.error = error.localizedDescription }
         }) {
@@ -604,15 +601,17 @@ struct EditorPage<Content: View>: View {
     var progress: (current: Int, total: Int)? = nil
     var back: (() -> Void)? = nil
     let close: () -> Void
+    var cancelTitle: String? = nil
     let actionTitle: String
     let action: () -> Void
     @ViewBuilder let content: () -> Content
+    @State private var movingBack = false
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 if let back {
-                    control("Back", icon: "arrow.left", action: back)
+                    control("Back", icon: "chevron.left") { movingBack = true; back() }
                 }
                 if let progress {
                     ProgressView(value: Double(progress.current), total: Double(progress.total))
@@ -621,11 +620,11 @@ struct EditorPage<Content: View>: View {
                 control("Close", icon: "xmark", action: close)
             }.padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 8)
             if !title.isEmpty {
-            Text(title)
-                .font(.system(.largeTitle, design: .rounded, weight: .semibold))
-                .accessibilityAddTraits(.isHeader)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 22).padding(.bottom, 14)
+                Text(title)
+                    .font(.system(.title, design: .rounded, weight: .heavy))
+                    .accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: title == "For what amount?" ? .center : .leading)
+                    .padding(.horizontal, 18).padding(.bottom, 12)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16, content: content)
@@ -635,14 +634,23 @@ struct EditorPage<Content: View>: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .id(title)
-            .transition(reduceMotion ? .identity : .push(from: back == nil ? .leading : .trailing))
-            Button(action: action) {
-                Text(actionTitle).font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 50)
-                    .foregroundStyle(.white)
-                    .background(progress != nil && actionTitle == "Continue" ? theme.gold : theme.deep, in: Capsule())
+            .onAppear { movingBack = false }
+            .transition(reduceMotion ? .identity : .push(from: movingBack ? .leading : .trailing))
+            HStack(spacing: 10) {
+                if let cancelTitle {
+                    Button(action: close) {
+                        Text(cancelTitle).font(.headline).frame(maxWidth: .infinity, minHeight: 50)
+                            .background(theme.border, in: Capsule())
+                    }.buttonStyle(BudgetPressStyle())
+                }
+                Button { movingBack = false; action() } label: {
+                    Text(actionTitle).font(.headline).multilineTextAlignment(.center).minimumScaleFactor(0.75)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .foregroundStyle(.white)
+                        .background(progress != nil && (actionTitle == "Continue" || actionTitle.hasPrefix("+")) ? theme.gold : theme.deep, in: Capsule())
+                }
+                .buttonStyle(BudgetPressStyle())
             }
-            .buttonStyle(BudgetPressStyle())
             .padding(.horizontal, 18).padding(.vertical, 10)
             .frame(maxWidth: 615)
         }

@@ -63,13 +63,13 @@ jobs:
 
   launch:
     runs-on: xcode-27
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Smoke test iPhone launch
-        timeout-minutes: 13
+        timeout-minutes: 22
         run: |
           set -euo pipefail
           xcrun simctl list runtimes
@@ -81,11 +81,9 @@ jobs:
           ID=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
           xcrun simctl install "$DEVICE" "$APP"
           mkdir -p "$RUNNER_TEMP/charts"
-          for chart in wheel flow; do
-            args=(-ChartPreview)
-            if [[ "$chart" == flow ]]; then args+=(-ShowFlow); fi
-            xcrun simctl launch "$DEVICE" "$ID" "${args[@]}"
-            sleep 14
+          for chart in wheel flow activity wealth goals loans projection calendar year tracking forecast stats stats-day stats-income stats-filters expense income amount details categories optional account edit-account transfer recurring filters settings groups period plan backup imports trips; do
+            SIMCTL_CHILD_BUDGET_SCREEN="$chart" xcrun simctl launch "$DEVICE" "$ID" -ChartPreview
+            if [[ "$chart" == wheel ]]; then sleep 16; else sleep 8; fi
             xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/charts/$chart.png"
             xcrun simctl terminate "$DEVICE" "$ID"
           done

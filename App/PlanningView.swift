@@ -64,14 +64,16 @@ struct PlanningView: View {
     let section: PlanningSection
     var embedded = false
     var netWorth: Int64? = nil
-    var monthlySurplus: Int64? = nil
+    var monthlyIncome: Int64? = nil
+    var monthlyExpenses: Int64? = nil
     @State private var managing = false
     @State private var removing: Int?
     @State private var rows: [[String: Any]] = []
     @State private var draft: Draft?
     @State private var error: String?
     @State private var initial = "0"
-    @State private var contribution = "0"
+    @State private var projectedIncome = "0"
+    @State private var projectedExpenses = "0"
     @State private var rate = "4"
     @State private var inflation = "0"
     @State private var years = 20
@@ -110,7 +112,7 @@ struct PlanningView: View {
                                     }
                                     Divider()
                                 }
-                                Button("Add item", systemImage: "plus") {
+                                Button(section == .trips ? "Add a trip" : section == .loans ? "Add a loan" : "Add item", systemImage: "plus") {
                                     draft = Draft(row: ["id": UUID().uuidString], index: nil)
                                 }
                             }
@@ -188,9 +190,15 @@ struct PlanningView: View {
                 Toggle("Details", isOn: $goalDetails).frame(maxWidth: 130).frame(maxWidth: .infinity, alignment: .trailing)
             }
             if section == .loans && rows.isEmpty {
-                ContentUnavailableView("A loan to pay off?", systemImage: "building.columns",
-                                       description: Text("Track what you still owe and when you'll be debt free."))
-                    .frame(minHeight: 270)
+                VStack(spacing: 14) {
+                    Image(systemName: "building.columns").font(.title).foregroundStyle(.white)
+                        .frame(width: 68, height: 68)
+                        .background(Color(hex: 0xB5673F).gradient, in: RoundedRectangle(cornerRadius: 20))
+                        .shadow(color: Color(hex: 0x965234).opacity(0.22), radius: 10, y: 6)
+                    Text("A loan to pay off?").font(.title3.bold())
+                    Text("Track what you still owe and when you’ll be debt free.")
+                        .font(.subheadline).multilineTextAlignment(.center).foregroundStyle(theme.muted)
+                }.frame(maxWidth: 265).padding(.top, 118).padding(.bottom, 8)
             }
             ForEach(rows.indices, id: \.self) { index in
                 Button { draft = Draft(row: rows[index], index: index) } label: {
@@ -207,8 +215,8 @@ struct PlanningView: View {
                 draft = Draft(row: ["id": UUID().uuidString], index: nil)
             } label: {
                 Label(section == .loans ? "Add a loan" : "Add a goal", systemImage: "plus.circle.fill")
-                    .font(.headline).frame(maxWidth: .infinity, minHeight: 52)
-                    .foregroundStyle(.white).background(theme.deep, in: Capsule())
+                    .font(.headline).frame(maxWidth: section == .loans ? 200 : .infinity, minHeight: 50)
+                    .foregroundStyle(.white).background((section == .loans ? Color(hex: 0xAE623B) : theme.deep).gradient, in: Capsule())
             }
             if !rows.isEmpty { Button("Manage " + section.rawValue.lowercased()) { managing = true } }
         }
@@ -246,7 +254,7 @@ struct PlanningView: View {
             }
             let actual = Double(matching.reduce(Int64(0)) { $0 + $1.cents }) / 100
             progress(actual, target: amount("budget"))
-            Text("\(euro(amount("budget") - actual)) remaining · \(matching.count) payments").font(.caption)
+            Text("\(euro(amount("budget") - actual)) remaining · \(matching.count) \(matching.count == 1 ? "payment" : "payments")").font(.caption)
         case .projection: EmptyView()
         }
     }
@@ -261,10 +269,10 @@ struct PlanningView: View {
     private func euro(_ value: Double) -> String { value.formatted(.currency(code: "EUR")) }
 
     private func projectionChart(_ values: [Double], low: [Double], high: [Double], baseline: [Double]) -> some View {
-        let color = WorkspaceTheme.named(projectionTheme).positive
+        let color = WorkspaceTheme.named(projectionTheme).gold
         return Chart {
             ForEach(Array(values.enumerated()), id: \.offset) { index, value in
-                AreaMark(x: .value("Year", index), yStart: .value("Low", low[index]), yEnd: .value("High", high[index]))
+                AreaMark(x: .value("Year", index), yStart: .value("Low", min(low[index], high[index])), yEnd: .value("High", max(low[index], high[index])))
                     .interpolationMethod(.monotone)
                     .foregroundStyle(LinearGradient(colors: [color.opacity(0.3), color.opacity(0.02)],
                                                      startPoint: .top, endPoint: .bottom))
@@ -281,6 +289,7 @@ struct PlanningView: View {
                     .foregroundStyle(color).symbolSize(65)
             }
         }
+        .chartYAxis(.hidden)
         .chartXSelection(value: $selectedYear)
         .chartPlotStyle { plot in plot.budgetReveal(.horizontal, trigger: String(years)) }
         .animation(reduceMotion ? nil : .smooth(duration: 0.4), value: values)
@@ -289,7 +298,7 @@ struct PlanningView: View {
 
     private var projection: some View {
         let start = CSVImport.walletAmount(initial) ?? 0
-        let monthly = max(0, CSVImport.walletAmount(contribution) ?? 0)
+        let monthly = (CSVImport.walletAmount(projectedIncome) ?? 0) - (CSVImport.walletAmount(projectedExpenses) ?? 0)
         let annual = min(100, max(-99, CSVImport.walletAmount(rate) ?? 0))
         let adjustment = min(100, max(0, CSVImport.walletAmount(inflation) ?? 0))
         func scenario(_ percent: Double) -> [Double] {
@@ -303,16 +312,25 @@ struct PlanningView: View {
         return VStack(alignment: .leading, spacing: 14) {
             BudgetSegments("Horizon", selection: $years, options: [10, 20, 30].map { ($0, "\($0) years") })
                 .onChange(of: years) { _, _ in selectedYear = nil }
-            EditorPanel(theme: WorkspaceTheme.named(projectionTheme)) {
-                Text(adjustment > 0 ? "In today’s euros" : "Projected net worth").font(.headline)
-                LabeledContent("Value", value: euro(total))
-                    .font(.headline).monospacedDigit()
+            VStack(alignment: .leading, spacing: 5) {
+                Text("PROJECTED NET WORTH").font(.caption2.bold()).tracking(1.1)
+                Text(euro(total)).font(.largeTitle.bold()).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.55)
                     .contentTransition(.numericText(value: total))
                     .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: total)
-                LabeledContent("Without returns", value: euro(capital))
-                LabeledContent("Growth", value: euro(total - capital))
+                Text("\(years) years" + (adjustment > 0 ? " · In today’s euros" : "")).font(.caption)
+                Divider().overlay(.white.opacity(0.6)).padding(.vertical, 5)
+                HStack {
+                    projectionFigure("Without returns", capital)
+                    projectionFigure("Growth", total - capital)
+                }
+            }.padding(18).frame(maxWidth: .infinity, alignment: .leading).foregroundStyle(.white)
+                .background { ProjectionLandscape() }.clipShape(RoundedRectangle(cornerRadius: 20))
+            EditorPanel(theme: WorkspaceTheme.named(projectionTheme)) {
+                Text("WEALTH EVOLUTION").font(.caption.bold()).tracking(0.8)
                 projectionChart(values, low: scenario(max(-99, annual - 2)), high: scenario(annual + 2), baseline: baseline)
-                Text("Shaded range ±2 percentage points · Dashed line at 0% return").font(.caption).foregroundStyle(.secondary)
+                Text("Shading ±2 percentage points  ·  Dashed line 0%").font(.caption2).foregroundStyle(.secondary)
+                    .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                 if let selectedYear, values.indices.contains(selectedYear) {
                     LabeledContent("Year \(selectedYear)", value: euro(values[selectedYear]))
                         .font(.subheadline.bold()).monospacedDigit()
@@ -321,21 +339,36 @@ struct PlanningView: View {
                 }
             }
             EditorPanel(theme: WorkspaceTheme.named(projectionTheme)) {
-                Text("Assumptions").font(.headline)
-                LabeledContent("Starting capital (€)") {
-                    TextField("0", text: $initial).keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing)
+                HStack {
+                    Text("Assumptions").font(.headline)
+                    Spacer()
+                    Button("Use my budget", action: resetProjection).font(.caption.bold())
                 }
-                LabeledContent("Monthly contribution (€)") {
-                    TextField("0", text: $contribution).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 12) {
+                    assumption("Net income / month", $projectedIncome)
+                    assumption("Expenses / month", $projectedExpenses)
+                    assumption("Annual return (%)", $rate)
+                    assumption("Inflation (%)", $inflation)
                 }
-                LabeledContent("Annual return (%)") {
-                    TextField("0", text: $rate).keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing)
-                }
-                LabeledContent("Annual inflation (%)") {
-                    TextField("0", text: $inflation).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
-                }
-                Button("Use current budget", action: resetProjection)
+                assumption("Starting capital (€)", $initial)
+                LabeledContent(monthly >= 0 ? "Monthly surplus" : "Monthly shortfall", value: euro(abs(monthly)))
+                    .font(.subheadline.bold())
             }
+        }
+    }
+
+    private func projectionFigure(_ label: String, _ amount: Double) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.caption2)
+            Text(euro(amount)).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.55)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func assumption(_ label: String, _ value: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            TextField("0", text: value).keyboardType(.numbersAndPunctuation)
+                .accessibilityLabel(label).font(.headline.monospacedDigit())
         }
     }
 
@@ -344,8 +377,9 @@ struct PlanningView: View {
             let backup = try BudgetStore.currentBackup(context)
             initial = String(netWorth.map { Double($0) / 100 } ?? backup.projectionStartingCapital())
             let goals = backup.state["goals"] as? [[String: Any]] ?? []
-            contribution = String(goals.reduce(0.0) { $0 + (FinanceBackup.number($1["monthly"]) ?? 0) })
-            if let monthlySurplus { contribution = String(Double(max(0, monthlySurplus)) / 100) }
+            let fallback = goals.reduce(0.0) { $0 + (FinanceBackup.number($1["monthly"]) ?? 0) }
+            projectedIncome = String(monthlyIncome.map { Double($0) / 100 } ?? fallback)
+            projectedExpenses = String(Double(monthlyExpenses ?? 0) / 100)
             rate = "4"
             inflation = "0"
         } catch { self.error = error.localizedDescription }
@@ -444,6 +478,33 @@ enum AccountAction: Identifiable {
     }
 }
 
+private struct ProjectionLandscape: View {
+    var body: some View {
+        Canvas { context, size in
+            let w = size.width, h = size.height
+            context.fill(Path(CGRect(origin: .zero, size: size)),
+                         with: .linearGradient(Gradient(colors: [Color(hex: 0x467276), Color(hex: 0xE8B16C)]),
+                                               startPoint: .zero, endPoint: CGPoint(x: w, y: h * 0.7)))
+            context.fill(Path(ellipseIn: CGRect(x: w * 0.74, y: 19, width: 50, height: 50)), with: .color(Color(hex: 0xFDE3A5)))
+            for i in 0..<3 {
+                let level = h * (0.35 + CGFloat(i) * 0.17)
+                var path = Path()
+                path.move(to: CGPoint(x: 0, y: level))
+                for j in 1...14 {
+                    let x = w * CGFloat(j) / 14
+                    let y = level + sin(CGFloat(j + i * 3) * 0.7) * 18 + (j.isMultiple(of: 2) ? 7 : 0)
+                    path.addLine(to: CGPoint(x: x, y: y))
+                }
+                path.addLine(to: CGPoint(x: w, y: h))
+                path.addLine(to: CGPoint(x: 0, y: h))
+                path.closeSubpath()
+                context.fill(path, with: .color(Color(hex: 0x123D3D).opacity(0.42 + Double(i) * 0.25)))
+            }
+        }.overlay(LinearGradient(colors: [.black.opacity(0.42), .clear], startPoint: .leading, endPoint: .trailing))
+            .allowsHitTesting(false)
+    }
+}
+
 private struct MoneyArtwork: View {
     var body: some View {
         GeometryReader { area in
@@ -466,6 +527,48 @@ private struct MoneyArtwork: View {
                                startPoint: .top, endPoint: .bottom)
             }.frame(width: area.size.width, height: area.size.height).clipped()
         }.allowsHitTesting(false)
+    }
+}
+
+struct AccountSelector: View {
+    let accounts: [AccountBook.Account]
+    let book: AccountBook
+    let theme: WorkspaceTheme
+    @Binding var list: Bool
+    let select: (AccountBook.Account) -> Void
+
+    var body: some View {
+        HStack {
+            Label("Accounts", systemImage: "building.columns.fill").font(.subheadline.bold())
+            Spacer()
+            HStack(spacing: 0) {
+                ForEach([false, true], id: \.self) { mode in
+                    Button { list = mode } label: {
+                        Image(systemName: mode ? "list.bullet" : "rectangle.stack")
+                            .frame(width: 44, height: 36)
+                            .background(list == mode ? theme.surface : .clear, in: RoundedRectangle(cornerRadius: 9))
+                    }.buttonStyle(BudgetPressStyle()).accessibilityLabel(mode ? "List" : "Cards")
+                        .accessibilityAddTraits(list == mode ? .isSelected : [])
+                }
+            }.padding(.horizontal, 4).background(theme.border, in: RoundedRectangle(cornerRadius: 12))
+        }
+        ForEach(accounts) { account in
+            let amount = book.balance(account, through: FinanceBackup.dateKey(Date()))
+            Button { select(account) } label: {
+                HStack {
+                    Image(systemName: account.cash ? "banknote.fill" : "building.columns.fill")
+                        .foregroundStyle(list ? theme.gold : Color.white)
+                        .frame(width: 36, height: 36).background(theme.gold.opacity(0.12), in: Circle())
+                    Text(account.name).font(.subheadline.bold())
+                    Spacer()
+                    Text(Money.format(amount)).monospacedDigit().font(.subheadline.bold())
+                        .foregroundStyle(list ? (amount < 0 ? theme.negative : theme.positive) : Color.white)
+                }.padding(12).frame(maxWidth: .infinity, minHeight: list ? 60 : 122)
+                    .foregroundStyle(list ? theme.ink : Color.white)
+                    .background { if list { theme.surface } else { MoneyArtwork() } }
+                    .clipShape(RoundedRectangle(cornerRadius: 14)).contentShape(Rectangle())
+            }.buttonStyle(BudgetPressStyle())
+        }
     }
 }
 
@@ -527,17 +630,29 @@ struct WealthPage: View {
         let types = ["Everyday", "Savings", "Investments", "Credit", "Property", "Loan"]
         let others = groups.keys.filter { !types.contains($0) }.sorted()
         return ForEach(types + others, id: \.self) { type in
-            EditorPanel(theme: theme) {
+            let members = groups[type] ?? []
+            let today = FinanceBackup.dateKey(Date())
+            let sum = members.reduce(Int64(0)) { $0 + book.balance($1, through: today) }
+            VStack(alignment: .leading, spacing: 6) {
                 Button { open(.addType(type)) } label: {
                     HStack {
                         Text(type == "Credit" ? "Credit cards" : type == "Everyday" ? "Everyday money" : type)
                             .font(.headline)
-                        Spacer()
-                        Image(systemName: "plus").foregroundStyle(theme.gold).frame(width: 44, height: 44)
-                            .background(theme.background, in: Circle())
+                        if !members.isEmpty { Text(Money.format(sum)).font(.subheadline.bold()).foregroundStyle(theme.muted) }
+                        Image(systemName: "plus").foregroundStyle(theme.gold).frame(width: 32, height: 32)
+                            .background(theme.surface, in: Circle())
+                        Spacer(minLength: 0)
                     }.contentShape(Rectangle())
                 }.buttonStyle(BudgetPressStyle()).accessibilityHint("Add an account")
-                ForEach(groups[type] ?? []) { account in
+                if members.isEmpty {
+                    Button { open(.addType(type)) } label: {
+                        Label("Add an account", systemImage: "plus.circle.fill")
+                            .font(.caption.bold()).foregroundStyle(theme.gold)
+                            .frame(maxWidth: .infinity, minHeight: 64)
+                            .background(theme.border.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+                    }
+                }
+                ForEach(members) { account in
                     Button { open(.edit(account)) } label: {
                         HStack {
                             if account.hidden { Image(systemName: "eye.slash").accessibilityLabel("Hidden from Activity") }
@@ -549,7 +664,9 @@ struct WealthPage: View {
                             Text(Money.format(book.balance(account, through: FinanceBackup.dateKey(Date()))))
                                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                             Image(systemName: "chevron.right").font(.caption)
-                        }.frame(minHeight: 48).contentShape(Rectangle())
+                        }.padding(.horizontal, 12).frame(minHeight: 68)
+                            .foregroundStyle(.white).background(MoneyArtwork())
+                            .clipShape(RoundedRectangle(cornerRadius: 13)).contentShape(Rectangle())
                     }.buttonStyle(BudgetPressStyle())
                 }
             }
@@ -574,7 +691,14 @@ struct WealthPage: View {
                 let change = book.total() - baseline
                 BudgetSegments("Chart", selection: $showChange, options: [(false, "Net worth"), (true, "Change")])
                     .onChange(of: range) { _, _ in selected = nil }
-                Text((change > 0 ? "+" : "") + Money.format(change)).font(.title2.bold())
+                HStack {
+                    Text((change > 0 ? "+" : "") + Money.format(change)).font(.title2.bold())
+                    if baseline != 0 {
+                        Text((Double(change) / abs(Double(baseline))).formatted(.percent.precision(.fractionLength(2))))
+                            .font(.caption.bold()).padding(.horizontal, 7).padding(.vertical, 3)
+                            .background(theme.background, in: Capsule())
+                    }
+                }
                 Text("Since " + start.formatted(date: .abbreviated, time: .omitted))
                     .font(.caption).foregroundStyle(theme.muted)
                 if book.accounts.isEmpty {
@@ -641,6 +765,7 @@ struct AccountSheet: View {
     @State private var step = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @AppStorage("accountListDisplay") private var accountList = true
     @State private var addDestination = false
     @State private var extraAccounts: [AccountBook.Account] = []
 
@@ -702,21 +827,10 @@ struct AccountSheet: View {
                    actionTitle: step < 2 && transferring ? "+ Add another account" : adding && step < 2 ? "Continue" : "Save", action: next) {
             if case .transfer = action {
                 if step < 2 {
-                    Text("Accounts").font(.headline)
-                    ForEach(transferAccounts.filter { step == 0 || $0.id != from }) { account in
-                        Button {
-                            if step == 0 { from = account.id } else { to = account.id }
-                            move(1)
-                        } label: {
-                            EditorPanel(theme: theme) {
-                                HStack {
-                                    Label(account.name, systemImage: "wallet.bifold")
-                                    Spacer()
-                                    Text(Money.format(book.balance(account, through: FinanceBackup.dateKey(Date()))))
-                                        .foregroundStyle(theme.positive).bold()
-                                }
-                            }
-                        }
+                    AccountSelector(accounts: transferAccounts.filter { step == 0 || $0.id != from },
+                                    book: book, theme: theme, list: $accountList) { account in
+                        if step == 0 { from = account.id } else { to = account.id }
+                        move(1)
                     }
                     if transferAccounts.count <= step {
                         Text("Add another account to make a transfer.").foregroundStyle(theme.muted)
@@ -731,6 +845,15 @@ struct AccountSheet: View {
                 }
             } else {
                 if !adding || step == 0 {
+                    if case .edit(let account) = action {
+                        VStack(alignment: .leading) {
+                            Text(name).font(.headline)
+                            Spacer()
+                            Text(Money.format(book.balance(account, through: FinanceBackup.dateKey(Date()))))
+                                .font(.title.bold()).monospacedDigit()
+                        }.padding(18).frame(maxWidth: .infinity, minHeight: 150, alignment: .leading)
+                            .foregroundStyle(.white).background(MoneyArtwork()).clipShape(RoundedRectangle(cornerRadius: 18))
+                    }
                     TextField("Account name", text: $name)
                     if adding {
                         ForEach(["Cash", "Checking", "Joint Account", "Savings", "Emergency Fund", "Investments"], id: \.self) { suggestion in

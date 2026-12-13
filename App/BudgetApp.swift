@@ -15,7 +15,25 @@ import SwiftData
                 WorkspaceGroup(name: pair.0, kind: pair.0 == "Savings" ? .savings : .expense,
                                categories: [pair.0], colorIndex: index, targets: [key: pair.1])
             }
+            sample.salaryDay = 28
             UserDefaults.standard.register(defaults: ["workspacePreferences.v1": try JSONEncoder().encode(sample)])
+            let preview = try ModelContainer(for: StoredEntry.self, RecurringRule.self, MonthlyPlan.self,
+                                             IgnoredCSVEntry.self, StoredFinanceBackup.self,
+                                             configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+            let context = ModelContext(preview)
+            var backup = FinanceBackup()
+            try backup.saveAccount(.init(id: "cash", name: "Cash", type: "Everyday", opening: 10000, start: key))
+            backup.state["settings"] = ["trips": [["name": "Weekend", "id": "weekend", "start": key + "-01",
+                                                   "end": key + "-28", "budget": 180.0]]]
+            backup.state["goals"] = [["id": "sample", "name": "Build an emergency fund", "target": 500.0,
+                                       "monthly": 411.0, "nativeNetWorth": true]]
+            context.insert(StoredFinanceBackup(document: try backup.encoded()))
+            var item = LedgerEntry(date: Date(), merchant: "Groceries", cents: 1129, category: "Groceries", kind: .expense)
+            item.account = "cash"
+            context.insert(StoredEntry(item))
+            context.insert(RecurringRule(name: "Groceries", cents: 1129, category: "Groceries", kind: .expense, day: 3))
+            try context.save()
+            return preview
         }
         if ProcessInfo.processInfo.arguments.contains("-TestPopulatedLaunch") {
             let context = ModelContext(container)

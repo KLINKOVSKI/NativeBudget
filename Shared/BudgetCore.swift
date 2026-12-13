@@ -751,3 +751,46 @@ struct MoneyFlow {
         return result
     }
 }
+
+/// Filter the contributions, leaving the original transaction intact for editing.
+struct LedgerScope {
+    var groupID = ""
+    var category = ""
+    var tripsOnly = false
+    var tripID = ""
+    var active: Bool { !groupID.isEmpty || !category.isEmpty || tripsOnly }
+
+    func includesTrip(_ entry: LedgerEntry, trips: [[String: String]]) -> Bool {
+        guard tripsOnly else { return true }
+        let day = FinanceBackup.dateKey(entry.date)
+        return entry.kind == .expense && trips.contains { trip in
+            guard tripID.isEmpty || tripID == trip["id"],
+                  let start = trip["start"], let end = trip["end"], start <= day, day <= end else { return false }
+            let tag = trip["tag"] ?? ""
+            return tag.isEmpty || (entry.notes ?? "").range(of: tag, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
+    }
+
+    func filtered(_ entry: LedgerEntry, groups: [WorkspaceGroup], trips: [[String: String]] = []) -> LedgerEntry? {
+        guard includesTrip(entry, trips: trips) else { return nil }
+        if groupID.isEmpty && category.isEmpty { return entry }
+        func matches(_ name: String) -> Bool {
+            if !category.isEmpty && name != category { return false }
+            return groupID.isEmpty || groups.first { $0.matches(entry.kind, name) }?.id.uuidString == groupID
+        }
+        guard entry.kind == .expense else { return matches(entry.category) ? entry : nil }
+        let parts = entry.expenseContributions.filter { matches($0.category) }
+        guard !parts.isEmpty else { return nil }
+        var value = entry
+        value.splits = parts
+        value.cents = parts.reduce(0) { $0 + $1.cents }
+        return value
+    }
+
+    static func elapsedDays(from start: Date, until end: Date, today: Date, calendar: Calendar) -> Int {
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: today)) ?? end
+        let stop = start > today ? end : min(end, tomorrow)
+        return max(1, calendar.dateComponents([.day], from: calendar.startOfDay(for: start),
+                                              to: calendar.startOfDay(for: stop)).day ?? 1)
+    }
+}

@@ -147,8 +147,33 @@ import Foundation
         print("PASS: wheel taps, Sankey proportions, layout spacing, credits and funding gaps")
     }
 
+    static func testLedgerScope() {
+        let group = WorkspaceGroup(name: "Daily", kind: .expense, categories: ["Food"], colorIndex: 0)
+        var mixed = LedgerEntry(date: CSVImport.walletDate("2026-12-13")!, merchant: "Shop",
+                                cents: 3000, category: "Mixed", kind: .expense)
+        mixed.splits = [ExpenseSplit(category: "Food", subcategory: "", cents: 1200),
+                        ExpenseSplit(category: "Books", subcategory: "", cents: 1800)]
+        let scope = LedgerScope(groupID: group.id.uuidString)
+        precondition(scope.filtered(mixed, groups: [group])?.cents == 1200)
+        precondition(LedgerScope(groupID: group.id.uuidString, category: "Books").filtered(mixed, groups: [group]) == nil)
+        let trip = [["start": "2026-12-12", "end": "2026-12-13", "tag": "ski"]]
+        var backup = FinanceBackup()
+        backup.state["settings"] = ["trips": trip]
+        precondition(backup.tripFilters == trip)
+        precondition(!LedgerScope(tripsOnly: true).includesTrip(mixed, trips: backup.tripFilters))
+        mixed.notes = "Ski trip"
+        precondition(LedgerScope(tripsOnly: true).includesTrip(mixed, trips: trip))
+        let december = WorkspacePeriod(month: mixed.date, startDay: 1)
+        precondition(LedgerScope.elapsedDays(from: december.start, until: december.end,
+                                             today: mixed.date, calendar: december.calendar) == 13)
+        precondition(LedgerScope.elapsedDays(from: december.start, until: december.end,
+                                             today: december.end, calendar: december.calendar) == 31)
+        print("PASS: split groups, trip filters, current and closed periods")
+    }
+
     static func main() throws {
         testChartGeometry()
+        testLedgerScope()
         testLiveCashForecast()
         try testSavingMultipleAccounts()
         let earlySalary = LedgerEntry(id: "pwa-recurring:salary/2027-01-01",

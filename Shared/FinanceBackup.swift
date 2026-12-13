@@ -127,6 +127,11 @@ struct FinanceBackup {
         return try JSONSerialization.data(withJSONObject: envelope, options: [.prettyPrinted, .sortedKeys])
     }
 
+    var tripFilters: [[String: String]] {
+        let rows = settings()["trips"] ?? state["trips"]
+        return (rows as? [[String: Any]] ?? []).map { $0.compactMapValues { $0 as? String } }
+    }
+
     private func settings() -> [String: Any] { state["settings"] as? [String: Any] ?? [:] }
     var periodStart: Int { min(31, max(1, (settings()["budgetStartDay"] as? NSNumber)?.intValue ?? 1)) }
     var theme: String { settings()["theme"] as? String ?? "cream" }
@@ -636,6 +641,8 @@ struct AccountBook {
         let id: String
         let date: Date
         let route: String
+        let from: String
+        let to: String
         let cents: Int64
     }
     let accounts: [Account]
@@ -677,7 +684,7 @@ struct AccountBook {
             if let date = CSVImport.walletDate(day) {
                 let route = (names[from] ?? "Unknown") + " → " + (names[to] ?? "Unknown")
                 transfers.append(Transfer(id: row["id"] as? String ?? "legacy-\(transfers.count)",
-                                          date: date, route: route, cents: value))
+                                          date: date, route: route, from: from, to: to, cents: value))
             }
             if eligible(from, day) { movements[from, default: [:]][day, default: 0] -= value }
             if eligible(to, day) { movements[to, default: [:]][day, default: 0] += value }

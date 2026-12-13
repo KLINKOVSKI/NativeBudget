@@ -164,16 +164,21 @@ struct BudgetSegments<Value: Hashable>: View {
                 Button {
                     withAnimation(reduceMotion ? nil : .snappy(duration: 0.26)) { selection = value }
                 } label: {
-                    Text(name).font(.subheadline.weight(.semibold))
-                        .lineLimit(2).minimumScaleFactor(0.75)
+                    HStack(spacing: 4) {
+                        if title == "Goals" && !size.isAccessibilitySize {
+                            Image(systemName: index == 0 ? "target" : index == 1 ? "building.columns" : "chart.line.uptrend.xyaxis")
+                                .font(.caption2)
+                        }
+                        Text(name).font(.subheadline.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.75)
+                    }
                         .foregroundStyle(active ? theme.gold : onColor ? Color.white : theme.muted)
-                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .frame(maxWidth: .infinity, minHeight: 36)
                         .background { SlidingHighlight(active: active, namespace: indicator, color: theme.surface) }
                         .contentShape(Rectangle())
                 }.buttonStyle(BudgetPressStyle())
                     .accessibilityAddTraits(active ? .isSelected : [])
             }
-        }.padding(3).background(onColor ? Color.white.opacity(0.14) : theme.border.opacity(0.7), in: RoundedRectangle(cornerRadius: 26))
+        }.padding(.horizontal, 3).background(onColor ? Color.white.opacity(0.14) : theme.border.opacity(0.7), in: RoundedRectangle(cornerRadius: 26))
             .overlay { RoundedRectangle(cornerRadius: 26).stroke(onColor ? Color.white.opacity(0.35) : theme.border).allowsHitTesting(false) }
             .accessibilityElement(children: .contain).accessibilityLabel(title)
     }
