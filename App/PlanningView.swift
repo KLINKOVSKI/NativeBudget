@@ -568,7 +568,7 @@ struct AccountSelector: View {
                     ForEach(accounts) { account in
                         accountButton(account)
                             .containerRelativeFrame(.horizontal)
-                            .scrollTransition { view, phase in
+                            .scrollTransition { [reduceMotion] view, phase in
                                 view.scaleEffect(reduceMotion || phase.isIdentity ? 1 : 0.94)
                             }
                     }
