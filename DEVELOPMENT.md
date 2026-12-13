@@ -82,7 +82,15 @@ Observed in Kakeibo on the emulator with a test ledger. These are reference beha
 - Buttons use rectangular hit regions and at least 44 points of height. Seven-column grids use the available column width to avoid overlapping neighbors. Tab targets cover their entire column. Text entry includes the padded area. Activity repeat and schedule pause, resume and delete are visible actions.
 - Verify edge taps and scrolling with one hand on iPhone. Exercise the month and year grids, transfer date limit, large text, VoiceOver, merchant rule ordering and keyboard dismissal. The layout follows the reference walkthrough. Pixel-level and on-device parity remain unverified.
 
-## December 13 launch investigation and interaction updates
+## December 13 follow-up on launch with existing data
+
+The 14:35 crash report's binary UUID matched the Release IPA from run 49108764502. About 1.6 seconds into launch, the main thread hit a stack guard during SwiftUI layout with 3,890 frames and a repeated sequence 338 levels deep. That build had passed clean-store checks. Its release packaging and earlier layout changes did not resolve the phone crash. The report contains no source line identifying the offending row.
+
+- Each scheduled row previously attached two sheets inside a repeated view. Activity, Calendar, Budget, Forecast and group detail now use one selection and presentation per lazy list. Editing a schedule is presented from the selected detail only. Payment dates, storage, Apple Pay, CSV and backup formats are unchanged.
+- Simulator-only launch arguments create 400 recorded expenses and 14 daily schedules on an empty test store. The check requires Activity to observe all 400 entries and at least 392 pending occurrences. It removes the readiness marker before relaunch and checks for a new marker without reseeding. This is synthetic coverage. Recheck the affected phone with its existing store and exercise confirmation and schedule editing from group detail.
+- Keep the installed app and update in place using the same signing identity and bundle identifier. Do not include device reports or personal backups in Git.
+
+## December 13 launch investigation and interaction updates (previous build)
 
 The previous walkthrough IPA was reported to close immediately on a physical iPhone. The user confirmed that deleting and reinstalling restored launch. The supplied iPhone report later confirmed a main-thread stack overflow during SwiftUI layout (EXC_BAD_ACCESS, excessive recursion). It includes repeated ModifiedElements and a resolved button style. The precise triggering row or modifier is unknown. Avoid deleting the installed app or replacing its private store. For an update, keep the original signing identity and installed bundle identifier. Capture the newest NativeBudget .ips report if it still closes.
 
@@ -111,6 +119,8 @@ Retest transitions, chart touches, optional accounts, scheduled posting, narrow 
 Live cash forecast starts at assigned balances and includes outstanding occurrences from today forward. Overdue unconfirmed items stay in Activity and Tracking. With €88.71 cash on December 13, €11.29 daily and €3,700 income December 27, the first negative day is December 20 at −€1.61 and December 31 closes at €3,574.20. The account-free view retains the existing period net calculation.
 
 ## Verification
+
+- [Populated launch and Release build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49110581828) passed core tests, unsigned device packaging and both 12-second Activity checks with the populated simulator store. Verified the artifact digest, app and widget binaries, and absence of debug dylibs. Device executable UUID `D3C6ECE4-395C-3EFF-96D3-20360E1108A1`. No physical-device confirmation yet.
 
 - [December 13 Release build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49108764502) passed the core tests, including account visibility, inflation and early salary backup across a year boundary. Verified the downloaded ZIP digest, both IPA executables and the absence of debug and preview dylibs. IPA SHA-256 `B373F6AEF046BE80C2FEF3F781E44D5D4EF1F3AE6DF880792770C50C723E2CE4`.
 - [iPhone simulator check](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49108973908) used the same app sources. Release stayed alive for 12 seconds on a clean installation and another 12 after termination and relaunch with that store. No populated ledger, physical signing, gestures or visual parity tested. An earlier combined workflow timed out before reporting launch. Manual workflow runs now include this separate simulator job. Push builds package independently.

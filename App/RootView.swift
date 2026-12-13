@@ -466,6 +466,13 @@ struct RootView: View {
         .task {
             if !period.contains(Date()) { shift(-1) }
             BudgetStore.synchronizeWidget(startDay: startDay)
+            #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-CheckPopulatedLaunch"),
+               entries.count == 400, pending.count >= 392, tab == 1 {
+                let marker = URL.documentsDirectory.appending(path: "activity-ready")
+                try? Data("loaded".utf8).write(to: marker)
+            }
+            #endif
         }
         .onChange(of: startDay) { _, day in BudgetStore.synchronizeWidget(startDay: day) }
         .sensoryFeedback(.selection, trigger: tab) { _, _ in haptics }
@@ -809,7 +816,7 @@ struct RootView: View {
                     Button("View group") { detailGroup = row }
                 }
                 if part.id == "upcoming" {
-                    ForEach(pending.filter { $0.kind == .expense }) { occurrenceRow($0) }
+                    occurrenceList(pending.filter { $0.kind == .expense })
                 }
             }
             if tracking {
@@ -899,7 +906,7 @@ struct RootView: View {
                     ForEach(monthly.filter { $0.kindRaw == EntryKind.income.rawValue }) { entry in
                         Button { editEntry = entry } label: { EntryRow(entry: entry) }.buttonStyle(BudgetPressStyle())
                     }
-                    ForEach(pending.filter { $0.kind == .income }) { occurrenceRow($0) }
+                    occurrenceList(pending.filter { $0.kind == .income })
                 } else {
                     ForEach(rules.filter { $0.kindRaw == EntryKind.income.rawValue }) { rule in
                         Divider()
@@ -1053,7 +1060,7 @@ struct RootView: View {
             }
             if !activity.scheduled.isEmpty {
                 calendarDayTotal("Scheduled net", cents: activity.scheduledNet, icon: "clock")
-                ForEach(activity.scheduled) { occurrenceRow($0) }
+                occurrenceList(activity.scheduled)
             }
         }
     }
@@ -1309,7 +1316,7 @@ struct RootView: View {
                     Text("Upcoming").font(.headline)
                     let upcoming = pending.filter { $0.date >= Calendar.current.startOfDay(for: Date()) }
                     if upcoming.isEmpty { Text("No upcoming payments.").foregroundStyle(theme.muted) }
-                    ForEach(upcoming) { occurrenceRow($0) }
+                    occurrenceList(upcoming)
                 }
             } else { upcomingCard }
         }
@@ -1319,12 +1326,12 @@ struct RootView: View {
         card {
             Text("Upcoming this period").font(.headline)
             if pending.isEmpty { Text("No scheduled payments.").foregroundStyle(theme.muted).font(.subheadline) }
-            ForEach(pending) { occurrenceRow($0) }
+            occurrenceList(pending)
         }
     }
 
-    private func occurrenceRow(_ item: WorkspaceOccurrence) -> some View {
-        ScheduledOccurrenceRow(item: item, theme: theme, categoryHistory: { categoryHistory }) {
+    private func occurrenceList(_ items: [WorkspaceOccurrence]) -> some View {
+        ScheduledOccurrenceList(items: items, theme: theme, categoryHistory: { categoryHistory }) { item in
             rules.first { $0.occurrence(on: item.date, calendar: period.calendar)?.id == item.id }
         }
     }
@@ -1370,11 +1377,11 @@ struct RootView: View {
         let later = matches.filter { $0.date >= today }
         if !due.isEmpty {
             Text("TO VALIDATE").font(.caption.bold()).foregroundStyle(theme.negative)
-            ForEach(due) { occurrenceRow($0) }
+            occurrenceList(due)
         }
         if !later.isEmpty {
             Text("UPCOMING").font(.caption.bold()).foregroundStyle(theme.muted)
-            ForEach(later) { occurrenceRow($0) }
+            occurrenceList(later)
         }
     }
 
@@ -1774,7 +1781,7 @@ struct RootView: View {
                             Label("Add recurring " + row.kind.title.lowercased(), systemImage: "plus.circle")
                         }
                     }
-                    card { ForEach(scheduled) { occurrenceRow($0) }; if scheduled.isEmpty { Text("No scheduled payments.").foregroundStyle(theme.muted) } }
+                    card { occurrenceList(scheduled); if scheduled.isEmpty { Text("No scheduled payments.").foregroundStyle(theme.muted) } }
                 }.padding()
             }.background(theme.background).budgetInputs(theme).navigationTitle(row.name).navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement:.cancellationAction) { Button("Done") { detailGroup = nil } }; ToolbarItem(placement:.primaryAction) { Button("Edit") { detailGroup = nil; DispatchQueue.main.asyncAfter(deadline:.now()+0.4) { editGroup = group } } } }
         }

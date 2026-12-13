@@ -313,32 +313,56 @@ struct RuleEditor: View {
     }
 }
 
-struct ScheduledOccurrenceRow: View {
-    @Environment(\.modelContext) private var context
-    @State private var showingDetails = false
-    @State private var editingRule: RecurringRule?
-    @State private var error: String?
-    let item: WorkspaceOccurrence
+// Present once per list. Attaching presentations to every ForEach child
+// makes the number of SwiftUI preference transforms grow with the ledger.
+struct ScheduledOccurrenceList: View {
+    let items: [WorkspaceOccurrence]
     let theme: WorkspaceTheme
     let categoryHistory: () -> [EntryKind: [String]]
-    let schedule: () -> RecurringRule?
+    let schedule: (WorkspaceOccurrence) -> RecurringRule?
+    @State private var selected: WorkspaceOccurrence?
 
+    var body: some View {
+        LazyVStack(spacing: 10) {
+            ForEach(items) { item in
+                ScheduledOccurrenceRow(item: item, theme: theme) { selected = item }
+            }
+        }
+        .sheet(item: $selected) { item in
+            ScheduledPaymentDetails(item: item, theme: theme, rule: schedule(item),
+                                    categoryHistory: categoryHistory)
+        }
+    }
+}
+
+private struct PaymentBadge: View {
+    let item: WorkspaceOccurrence
+    let theme: WorkspaceTheme
+    let size: CGFloat
     private var incoming: Bool { item.kind == .income }
-    private var due: Bool { Calendar.current.startOfDay(for: item.date) < Calendar.current.startOfDay(for: Date()) }
-    private var signedAmount: String { (incoming ? "+" : "−") + Money.format(item.cents) }
 
-    private func badge(_ size: CGFloat) -> some View {
+    var body: some View {
         Image(systemName: incoming ? "banknote" : item.category.lowercased().contains("grocer") ? "cart" : "arrow.triangle.2.circlepath")
             .font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(incoming ? theme.deep : Color.teal, in: RoundedRectangle(cornerRadius: size * 0.32))
     }
+}
+
+private struct ScheduledOccurrenceRow: View {
+    let item: WorkspaceOccurrence
+    let theme: WorkspaceTheme
+    let select: () -> Void
+
+    private var incoming: Bool { item.kind == .income }
+    private var due: Bool { Calendar.current.startOfDay(for: item.date) < Calendar.current.startOfDay(for: Date()) }
+    private var signedAmount: String { (incoming ? "+" : "−") + Money.format(item.cents) }
 
     var body: some View {
         let color = incoming ? theme.positive : theme.negative
-        Button { showingDetails = true } label: {
+        Button(action: select) {
             HStack(spacing: 12) {
-                badge(36)
+                PaymentBadge(item: item, theme: theme, size: 36)
                     .overlay(alignment: .topTrailing) {
                         if due { Circle().fill(theme.negative).frame(width: 9, height: 9).offset(x: 3, y: -3) }
                     }
@@ -355,19 +379,32 @@ struct ScheduledOccurrenceRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint("Opens scheduled payment details")
-        .sheet(isPresented: $showingDetails, onDismiss: openScheduleEditor) { details }
-        .sheet(item: $editingRule) { RuleEditor(existing: $0, categoryHistory: categoryHistory()) }
     }
+}
+
+private struct ScheduledPaymentDetails: View {
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    @State private var editingRule: RecurringRule?
+    @State private var error: String?
+    let item: WorkspaceOccurrence
+    let theme: WorkspaceTheme
+    let rule: RecurringRule?
+    let categoryHistory: () -> [EntryKind: [String]]
+
+    private var incoming: Bool { item.kind == .income }
+    private var signedAmount: String { (incoming ? "+" : "−") + Money.format(item.cents) }
+
+
 
     @State private var accountID = ""
     @State private var recordToday = false
-    @State private var editAfterDismissal = false
 
-    private var details: some View {
-        EditorPage(title: "", theme: theme, close: { showingDetails = false },
+    var body: some View {
+        EditorPage(title: "", theme: theme, close: { dismiss() },
                    actionTitle: (incoming ? "Record income · " : "Record payment · ") + Money.format(item.cents), action: record) {
             VStack(spacing: 18) {
-                badge(82)
+                PaymentBadge(item: item, theme: theme, size: 82)
                 Text(item.name).font(.title2.bold())
                 Text(signedAmount).font(.largeTitle.bold()).foregroundStyle(theme.muted)
                 Text("To confirm").font(.caption.bold()).padding(.horizontal, 12).padding(.vertical, 6)
@@ -386,11 +423,10 @@ struct ScheduledOccurrenceRow: View {
                             .font(.footnote).foregroundStyle(theme.muted)
                     }
                 }
-                if let rule = schedule() {
+                if let rule {
                     LabeledContent("Frequency", value: rule.pattern.frequency.title)
                     Button {
-                        editAfterDismissal = true
-                        showingDetails = false
+                        editingRule = rule
                     } label: {
                         Label("Edit recurring schedule", systemImage: "calendar")
                             .frame(minHeight: 44)
@@ -399,19 +435,15 @@ struct ScheduledOccurrenceRow: View {
             }
             if let error { Text(error).font(.subheadline).foregroundStyle(theme.negative) }
         }
-        .onDisappear { error = nil }
-    }
-
-    private func openScheduleEditor() {
-        guard editAfterDismissal else { return }
-        editAfterDismissal = false
-        editingRule = schedule()
+        .sheet(item: $editingRule, onDismiss: { dismiss() }) { rule in
+            RuleEditor(existing: rule, categoryHistory: categoryHistory())
+        }
     }
 
     private func record() {
         do {
             try BudgetStore.post(item, postedOn: recordToday ? Date() : item.date, account: accountID.isEmpty ? nil : accountID, into: context)
-            showingDetails = false
+            dismiss()
         } catch {
             self.error = error.localizedDescription
         }
