@@ -101,7 +101,7 @@ struct RuleEditor: View {
                         }
                         Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                     }.frame(minHeight: 32)
-                }.buttonStyle(.plain)
+                }.buttonStyle(BudgetPressStyle())
             }
         }
     }
@@ -117,15 +117,15 @@ struct RuleEditor: View {
                 }
                 Toggle("Active", isOn: $pattern.active)
                 Divider()
-                Stepper(repeatInterval, value: $pattern.every, in: 1...365)
+                BudgetCounter(repeatInterval, value: $pattern.every, in: 1...365)
                 scheduleDays
             }
             EditorPanel(theme: theme) {
                 Toggle("Set start date", isOn: $hasStart)
-                if hasStart { DatePicker("Starts", selection: $start, displayedComponents: .date).datePickerStyle(.compact) }
+                if hasStart { BudgetDateField(title: "Starts", selection: $start) }
                 Divider()
                 Toggle("Set end date", isOn: $hasEnd)
-                if hasEnd { DatePicker("Ends", selection: $end, displayedComponents: .date).datePickerStyle(.compact) }
+                if hasEnd { BudgetDateField(title: "Ends", selection: $end) }
             }
         }
     }
@@ -202,18 +202,18 @@ struct RuleEditor: View {
                 ForEach(1...31, id: \.self) { number in
                     Button { withAnimation(reduceMotion ? nil : .snappy(duration: 0.26)) { day = number } } label: {
                         Text(String(number)).font(.subheadline.bold()).minimumScaleFactor(0.6)
-                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .frame(maxWidth: .infinity, minHeight: 46)
                             .foregroundStyle(day == number ? Color.white : theme.ink)
                             .background {
                                 Circle().fill(theme.background)
                                 SlidingHighlight(active: day == number, namespace: dayIndicator, color: theme.deep)
                             }
-                    }.buttonStyle(.plain).accessibilityAddTraits(day == number ? .isSelected : [])
+                    }.buttonStyle(BudgetPressStyle(minimumWidth: 0)).accessibilityAddTraits(day == number ? .isSelected : [])
                 }
             }
             if day > 28 { Text("Shorter months use the last day.").font(.caption).foregroundStyle(theme.muted) }
             if pattern.frequency == .twiceMonthly {
-                Stepper("Second day: \(pattern.secondDay)", value: $pattern.secondDay, in: 1...31)
+                BudgetCounter("Second day: \(pattern.secondDay)", value: $pattern.secondDay, in: 1...31)
             }
             if pattern.frequency == .yearly {
                 Text("Month").font(.subheadline.weight(.semibold))
@@ -302,7 +302,7 @@ struct ScheduledOccurrenceRow: View {
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(theme.muted)
             }.frame(minHeight: 44)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BudgetPressStyle())
         .accessibilityHint("Opens scheduled payment details")
         .sheet(isPresented: $showingDetails, onDismiss: openScheduleEditor) { details }
         .sheet(item: $editingRule) { RuleEditor(existing: $0, categoryHistory: categoryHistory()) }
@@ -331,7 +331,7 @@ struct ScheduledOccurrenceRow: View {
                     } label: {
                         Label("Edit recurring schedule", systemImage: "calendar")
                             .frame(minHeight: 44)
-                    }.buttonStyle(.plain).foregroundStyle(theme.gold)
+                    }.buttonStyle(BudgetPressStyle()).foregroundStyle(theme.gold)
                 }
             }
             if let error { Text(error).font(.subheadline).foregroundStyle(theme.negative) }
