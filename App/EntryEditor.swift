@@ -687,24 +687,24 @@ struct CategoryGrid: View {
 }
 
 struct AccountPicker: View {
-    @Environment(\.modelContext) private var context
+    @Query private var documents: [StoredFinanceBackup]
     @Binding var selection: String
-    @State private var accounts: [AccountBook.Account] = []
 
     var body: some View {
-        Group {
+        if let data = documents.first?.document, let backup = try? FinanceBackup(data: data) {
+            let accounts = AccountBook(state: backup.state).accounts
             if !accounts.isEmpty {
-                Picker("Account", selection: $selection) {
-                    Text("Unassigned").tag("")
-                    ForEach(accounts) { Text($0.name).tag($0.id) }
-                    if !selection.isEmpty && !accounts.contains(where: { $0.id == selection }) {
-                        Text("Previous account").tag(selection)
-                    }
-                }.pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }.task {
-            if let backup = try? BudgetStore.currentBackup(context) {
-                accounts = AccountBook(state: backup.state).accounts
+                HStack {
+                    Text("Account")
+                    Spacer()
+                    Picker("Account", selection: $selection) {
+                        Text("Unassigned").tag("")
+                        ForEach(accounts) { Text($0.name).tag($0.id) }
+                        if !selection.isEmpty && !accounts.contains(where: { $0.id == selection }) {
+                            Text("Previous account").tag(selection)
+                        }
+                    }.labelsHidden().pickerStyle(.menu)
+                }
             }
         }
     }

@@ -1178,6 +1178,28 @@ struct RootView: View {
         }.buttonStyle(BudgetPressStyle())
     }
 
+    @ViewBuilder private func transferHistory(_ accounts: AccountBook) -> some View {
+        let rows = accounts.transfers.filter {
+            period.contains($0.date) && (search.isEmpty || $0.route.localizedStandardContains(search))
+        }.sorted { $0.date > $1.date }
+        if !rows.isEmpty {
+            heading("Transfers")
+            card {
+                ForEach(rows) { row in
+                    HStack {
+                        Image(systemName: "arrow.left.arrow.right").foregroundStyle(theme.gold)
+                        VStack(alignment: .leading) {
+                            Text(row.route).font(.subheadline.bold())
+                            Text(row.date, style: .date).font(.caption).foregroundStyle(theme.muted)
+                        }
+                        Spacer()
+                        Text(Money.format(row.cents)).monospacedDigit()
+                    }
+                }
+            }
+        }
+    }
+
     private var activity: some View {
         let accounts = book
         let current = monthly
@@ -1239,6 +1261,9 @@ struct RootView: View {
                     }
                     Button("Apple Pay & imports", systemImage: "square.and.arrow.down") { showWallet = true }
                     Button("Reimbursements") { planningSection = .debts }
+                }
+                if activityCategory.isEmpty && activityType.isEmpty {
+                    transferHistory(accounts)
                 }
                 heading("Transactions")
                 if filtered.isEmpty { card { Text("No transactions").foregroundStyle(theme.muted) } }

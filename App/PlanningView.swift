@@ -265,9 +265,15 @@ struct PlanningView: View {
                 }
             }
             Section("Assumptions") {
-                TextField("Starting capital (€)", text: $initial).keyboardType(.numbersAndPunctuation)
-                TextField("Monthly contribution (€)", text: $contribution).keyboardType(.decimalPad)
-                TextField("Annual return (%)", text: $rate).keyboardType(.numbersAndPunctuation)
+                LabeledContent("Starting capital (€)") {
+                    TextField("0", text: $initial).keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing)
+                }
+                LabeledContent("Monthly contribution (€)") {
+                    TextField("0", text: $contribution).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                }
+                LabeledContent("Annual return (%)") {
+                    TextField("0", text: $rate).keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing)
+                }
                 Button("Use current budget", action: resetProjection)
             }
         }

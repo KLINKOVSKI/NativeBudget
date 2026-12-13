@@ -607,7 +607,14 @@ struct AccountBook {
         var cash: Bool { type == "Everyday" || type == "Credit" }
     }
 
+    struct Transfer: Identifiable {
+        let id: String
+        let date: Date
+        let route: String
+        let cents: Int64
+    }
     let accounts: [Account]
+    private(set) var transfers: [Transfer] = []
     private var movements: [String: [String: Int64]] = [:]
 
     init(state: [String: Any] = [:], entries: [LedgerEntry] = []) {
@@ -636,9 +643,15 @@ struct AccountBook {
                 movements[id, default: [:]][day, default: 0] += entry.kind == .income ? entry.cents : -entry.cents
             }
         }
+        let names = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0.name) })
         for row in state["transfers"] as? [[String: Any]] ?? [] {
             guard let from = row["from"] as? String, let to = row["to"] as? String,
                   let day = row["date"] as? String, let value = cents(row["amount"]) else { continue }
+            if let date = CSVImport.walletDate(day) {
+                let route = (names[from] ?? "Unknown") + " → " + (names[to] ?? "Unknown")
+                transfers.append(Transfer(id: row["id"] as? String ?? "legacy-\(transfers.count)",
+                                          date: date, route: route, cents: value))
+            }
             if eligible(from, day) { movements[from, default: [:]][day, default: 0] -= value }
             if eligible(to, day) { movements[to, default: [:]][day, default: 0] += value }
         }

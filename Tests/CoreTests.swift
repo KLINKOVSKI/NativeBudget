@@ -63,6 +63,7 @@ import Foundation
         future.date = CSVImport.walletDate("2026-02-01")!
         let book = AccountBook(state: state, entries: [purchase, salary, refund, future, unassigned])
         precondition(book.total(on: day) == 380000 && book.total(on: day, cashOnly: true) == 375000)
+        precondition(book.transfers.count == 1 && book.transfers.first?.cents == 5000)
         let history = book.history(since: CSVImport.walletDate("2025-12-31")!, through: day)
         precondition(history.map { $0.cents } == [0, 10000, 380000])
         precondition((try? Money.transactionCents("0", kind: .expense, refund: false)) == nil)

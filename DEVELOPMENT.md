@@ -43,11 +43,11 @@ Observed in Kakeibo on the emulator with a test ledger. These are reference beha
 | Appearance and icon | Original wallet art, asset metadata, theme settings, native haptics, ring and forecast interaction | Rendered SwiftUI comparison across orientations and Dynamic Type. |
 | Apple Pay | Preconfigured Record Budget Payment action, in-app setup for iOS 27 and earlier, optional card/date/ID, local EUR ledger with merchant rules, and CSV import. | Verify discovery in the Sideloadly build, the Wallet trigger on a real tap and card/amount values. A shareable iOS 27 automation template needs to be authored and exported from Shortcuts after the action is available. No deduplication across the two ingestion routes. FinanceKit requires an approved entitlement and eligible App Store distribution. |
 | Widgets | Home and Lock Screen widget uses current custom period with shared signing. | Check widget refresh on iPhone. Free-account private storage cannot be read by an extension. |
-| Legacy settings | Account, transfer, and portfolio fields retained for backup compatibility as in v4.1 | A dedicated Wealth tab appears in the recordings. Account and transfer management remain inactive in the Finance PWA reference. |
+| Wealth | Manual balances, transfers, account allocation and history, linked goals | Verify legacy balances and account assignments after backup restore. |
 
 ## Entry and category behavior
 
-- New transactions accept an amount and either a category or a name. A missing name uses the selected category. The four shortcuts save ordinary categories, so they work with the existing group editor and backup format.
+- New transactions accept an amount and either a category or a name. A missing name uses the selected category. The selected category appears first in the grid.
 - New entries and schedules suggest an expense rule first, then a single consistent category for the same merchant and type. Explicit choices win. History stays on device. A long press in Activity opens Repeat transaction with the selected period's default date and a separate save step.
 - Activity groups uncategorized, unsplit expenses for the current period. Users can expand a merchant to inspect individual payments. Applying choices updates the selected rows in one save. Generic Apple Pay and Correction labels stay separate. Batch choices do not create merchant rules.
 
