@@ -142,12 +142,14 @@ struct BudgetSegments<Value: Hashable>: View {
     @Binding var selection: Value
     let options: [(Value, String)]
     let onColor: Bool
+    let activeColor: Color?
     @AppStorage("workspaceTheme") private var themeName = "Cream"
     @Namespace private var indicator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var size
 
-    init(_ title: String, selection: Binding<Value>, options: [(Value, String)], onColor: Bool = false) {
+    init(_ title: String, selection: Binding<Value>, options: [(Value, String)], onColor: Bool = false, activeColor: Color? = nil) {
+        self.activeColor = activeColor
         self.onColor = onColor
         self.title = title
         _selection = selection
@@ -171,7 +173,7 @@ struct BudgetSegments<Value: Hashable>: View {
                         }
                         Text(name).font(.subheadline.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.75)
                     }
-                        .foregroundStyle(active ? theme.gold : onColor ? Color.white : theme.muted)
+                        .foregroundStyle(active ? (activeColor ?? theme.gold) : onColor ? Color.white : theme.muted)
                         .frame(maxWidth: .infinity, minHeight: 36)
                         .background { SlidingHighlight(active: active, namespace: indicator, color: theme.surface) }
                         .contentShape(Rectangle())

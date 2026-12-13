@@ -168,7 +168,13 @@ import Foundation
                                              today: mixed.date, calendar: december.calendar) == 13)
         precondition(LedgerScope.elapsedDays(from: december.start, until: december.end,
                                              today: december.end, calendar: december.calendar) == 31)
-        print("PASS: split groups, trip filters, current and closed periods")
+        let cal = december.calendar
+        let year = cal.dateInterval(of: .year, for: mixed.date)!
+        let march = cal.date(byAdding: .month, value: 2, to: year.start)!
+        precondition(LedgerScope.elapsedMonths(from: year.start, until: year.end, today: march, calendar: cal) == 3)
+        precondition(LedgerScope.elapsedMonths(from: year.start, until: year.end, today: year.end, calendar: cal) == 12)
+        precondition(LedgerScope.elapsedMonths(from: march, until: year.end, today: year.start, calendar: cal) == 10)
+        print("PASS: split groups, trip filters, daily and monthly average periods")
     }
 
     static func main() throws {
