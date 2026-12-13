@@ -100,8 +100,10 @@ struct RuleEditor: View {
                             Text("Suggested").font(.caption).foregroundStyle(theme.muted)
                         }
                         Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                    }.frame(minHeight: 32)
-                }.buttonStyle(BudgetPressStyle())
+                    }.padding(.horizontal, 12).frame(minHeight: 48)
+                        .background(theme.gold.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
+                        .contentShape(Rectangle())
+                }.buttonStyle(BudgetPressStyle()).accessibilityIdentifier("schedule.category")
             }
         }
     }
@@ -206,15 +208,10 @@ struct RuleEditor: View {
                 }
             }
         case .monthly, .twiceMonthly, .yearly:
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 12) {
-                    monthOptions(columns: 2).frame(minWidth: 100)
-                    dayOptions(columns: 5).frame(minWidth: 210)
-                }
-                VStack(alignment: .leading, spacing: 12) {
-                    monthOptions(columns: 3)
-                    dayOptions(columns: 5)
-                }
+            // Keep both grids within the editor's proposed width, even in a nested sheet.
+            VStack(alignment: .leading, spacing: 14) {
+                monthOptions(columns: 4)
+                dayOptions(columns: 5)
             }
             if day > 28 { Text("Shorter months use the last day.").font(.caption).foregroundStyle(theme.muted) }
             if pattern.frequency == .twiceMonthly {
@@ -236,7 +233,9 @@ struct RuleEditor: View {
                                 Circle().fill(theme.background)
                                 SlidingHighlight(active: day == number, namespace: dayIndicator, color: theme.deep)
                             }
-                    }.buttonStyle(BudgetPressStyle(minimumWidth: 0)).accessibilityAddTraits(day == number ? .isSelected : [])
+                    }.buttonStyle(BudgetPressStyle(minimumWidth: 0))
+                        .accessibilityIdentifier("schedule.day.\(number)")
+                        .accessibilityAddTraits(day == number ? .isSelected : [])
                 }
             }
         }
@@ -388,7 +387,8 @@ private struct ScheduledOccurrenceRow: View {
             }.padding(10).background(color.opacity(due ? 0.19 : 0.07), in: RoundedRectangle(cornerRadius: 14))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BudgetPressStyle())
+        .accessibilityIdentifier("schedule.occurrence")
         .accessibilityHint("Opens scheduled payment details")
     }
 }
@@ -442,12 +442,7 @@ private struct ScheduledPaymentDetails: View {
                 }
                 if let rule {
                     LabeledContent("Frequency", value: rule.pattern.frequency.title)
-                    Button {
-                        editingRule = rule
-                    } label: {
-                        Label("Edit recurring schedule", systemImage: "calendar")
-                            .frame(minHeight: 44)
-                    }.buttonStyle(BudgetPressStyle()).foregroundStyle(theme.gold)
+                    BudgetAction("Edit recurring schedule", "calendar") { editingRule = rule }
                 }
             }
             if let error { Text(error).font(.subheadline).foregroundStyle(theme.negative) }

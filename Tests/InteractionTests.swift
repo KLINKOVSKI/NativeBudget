@@ -17,6 +17,115 @@ final class InteractionTests: XCTestCase {
         add(shot)
     }
 
+    @MainActor private func tap(_ app: XCUIApplication, _ name: String, x: CGFloat = 0.5) {
+        let control = app.buttons[name].firstMatch
+        XCTAssertTrue(control.waitForExistence(timeout: 15), "Missing button: " + name)
+        if x == 0.5 { control.tap() }
+        else { control.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).tap() }
+    }
+
+    @MainActor private func check(_ app: XCUIApplication, _ title: String, _ screenshot: String) {
+        XCTAssertTrue(app.staticTexts[title].firstMatch.waitForExistence(timeout: 12), "Missing text: " + title)
+        capture(screenshot)
+    }
+
+    @MainActor func testAccountSelectionAndBack() {
+        let app = launch("activity")
+        tap(app, "Expense", x: 0.75)
+        check(app, "From which account?", "expense")
+        tap(app, "Cards")
+        capture("cards")
+        tap(app, "List")
+        tap(app, "account.pick.cash", x: 0.73)
+        check(app, "For what amount?", "amount")
+        tap(app, "Back")
+        check(app, "From which account?", "account-return")
+        tap(app, "Close")
+        tap(app, "Transfer")
+        check(app, "Transfer from?", "transfer")
+        tap(app, "account.pick.cash")
+        check(app, "For what amount?", "transfer-amount")
+        let amount = app.textFields["Transfer amount"].firstMatch
+        amount.tap()
+        amount.typeText("5")
+        tap(app, "Continue")
+        check(app, "To which account?", "transfer-destination")
+        tap(app, "Add an account")
+        check(app, "Account name", "account")
+        tap(app, "Checking")
+        check(app, "What type of account?", "account-type")
+        tap(app, "Continue")
+        check(app, "Description", "account-description")
+        tap(app, "Skip")
+        check(app, "Account balance?", "account-balance")
+    }
+
+    @MainActor func testScheduleAndCategory() {
+        let app = launch("activity")
+        tap(app, "schedule.occurrence")
+        check(app, "To confirm", "scheduled-detail")
+        tap(app, "Edit recurring schedule")
+        check(app, "Edit recurring item", "schedule-edit")
+        tap(app, "Continue")
+        check(app, "Set the schedule", "schedule-month")
+        let first = app.buttons["schedule.day.1"].firstMatch
+        let fifth = app.buttons["schedule.day.5"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 12))
+        XCTAssertTrue(fifth.waitForExistence(timeout: 12))
+        XCTAssertGreaterThanOrEqual(first.frame.minX, app.frame.minX + 8)
+        XCTAssertLessThanOrEqual(fifth.frame.maxX, app.frame.maxX - 8)
+        tap(app, "Weekly")
+        XCTAssertTrue(app.buttons["Weekly"].firstMatch.isSelected)
+        capture("schedule-week")
+        tap(app, "Back")
+        tap(app, "schedule.category")
+        check(app, "Choose a category", "schedule-category")
+    }
+
+    @MainActor func testBudgetPagesAndCalendar() {
+        let app = launch("wheel")
+        tap(app, "Budget period")
+        check(app, "When my month starts", "period")
+        tap(app, "Cancel")
+        tap(app, "page.0")
+        tap(app, "Year")
+        XCTAssertTrue(app.buttons["Previous year"].firstMatch.waitForExistence(timeout: 10))
+        capture("year")
+        tap(app, "Month")
+        tap(app, "calendar.day.5", x: 0.76)
+        XCTAssertTrue(app.buttons["Add a transaction"].firstMatch.waitForExistence(timeout: 12))
+        capture("calendar")
+        tap(app, "Add a transaction")
+        XCTAssertTrue(app.buttons["Income"].firstMatch.waitForExistence(timeout: 12))
+        capture("day-actions")
+        tap(app, "Cancel")
+        tap(app, "page.2")
+        check(app, "Cash forecast", "forecast")
+    }
+
+    @MainActor func testGoalsWealthAndSettings() {
+        let app = launch("activity")
+        tap(app, "tab.0")
+        XCTAssertTrue(app.buttons["Add a goal"].firstMatch.waitForExistence(timeout: 12))
+        capture("goals")
+        tap(app, "Loans")
+        check(app, "A loan to pay off?", "loans")
+        tap(app, "Projection")
+        tap(app, "10 years")
+        check(app, "WEALTH EVOLUTION", "projection")
+        tap(app, "tab.4")
+        tap(app, "YTD")
+        capture("wealth")
+        tap(app, "Settings")
+        XCTAssertTrue(app.navigationBars["My NativeBudget"].waitForExistence(timeout: 12))
+        capture("settings")
+        tap(app, "Backups & export", x: 0.8)
+        XCTAssertTrue(app.buttons["Export transaction CSV"].firstMatch.waitForExistence(timeout: 12))
+        capture("backup")
+        tap(app, "Done")
+        XCTAssertTrue(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 12))
+    }
+
     @MainActor func testIncomeEmptyAndForecast() {
         let app = launch("stats")
         let income = app.buttons["Income"].firstMatch

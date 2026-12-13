@@ -185,9 +185,9 @@ struct EntryEditor: View {
                 accountID = account.id
                 advance()
             }
-            Button { accountID = ""; advance() } label: {
-                Label("Unassigned", systemImage: accountID.isEmpty ? "checkmark.circle.fill" : "circle")
-                    .frame(maxWidth: .infinity, minHeight: 48)
+            BudgetAction("Unassigned", accountID.isEmpty ? "checkmark.circle.fill" : "circle") {
+                accountID = ""
+                advance()
             }
 
         }.sheet(isPresented: $addAccount, onDismiss: {
@@ -275,7 +275,7 @@ struct EntryEditor: View {
                     Spacer()
                     Text(linked ? (tag.isEmpty ? "By date" : "Tagged") : "Add tag").font(.caption.bold())
                     Image(systemName: linked ? "checkmark.circle.fill" : "plus.circle")
-                }.frame(minHeight: 46).contentShape(Rectangle())
+                }.padding(.horizontal, 12).frame(minHeight: 46).background(theme.gold.opacity(0.10), in: RoundedRectangle(cornerRadius: 14)).contentShape(Rectangle())
             }.buttonStyle(BudgetPressStyle()).disabled(linked)
         }
     }
@@ -296,8 +296,8 @@ struct EntryEditor: View {
 
     private var removalActions: some View {
         VStack(spacing: 12) {
-            if existing?.source == "csv" { Button("Restore imported values", action: resetImport) }
-            Button(existing?.source == "csv" ? "Exclude imported payment" : "Delete transaction", role: .destructive) {
+            if existing?.source == "csv" { BudgetAction("Restore imported values", "arrow.counterclockwise", action: resetImport) }
+            BudgetAction(existing?.source == "csv" ? "Exclude imported payment" : "Delete transaction", "trash", role: .destructive) {
                 confirmingRemoval = true
             }
         }.font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity)
@@ -320,7 +320,7 @@ struct EntryEditor: View {
                     Divider()
                 }
             }
-            Button("Add split", systemImage: "plus", action: { splits.append(SplitDraft()) })
+            BudgetAction("Add split", "plus", action: { splits.append(SplitDraft()) })
             if !splits.isEmpty {
                 let sum = splits.compactMap { try? Money.cents($0.amount) }.reduce(0, +)
                 LabeledContent("Split total", value: Money.format(sum))
@@ -461,9 +461,9 @@ struct CategoryReview: View {
                             }.font(.subheadline)
                         }
                         if choices[group.id] != nil {
-                            Button("Clear selection") { choices[group.id] = nil }.font(.caption)
+                            BudgetAction("Clear selection", "xmark.circle") { choices[group.id] = nil }.font(.caption)
                         } else if let suggestion = history.suggestion(for: group.merchant, kind: .expense) {
-                            Button("Use \(suggestion)") { choices[group.id] = suggestion }
+                            BudgetAction("Use \(suggestion)", "checkmark.circle") { choices[group.id] = suggestion }
                                 .font(.subheadline.weight(.semibold))
                         }
                     }
@@ -623,6 +623,8 @@ struct EditorPage<Content: View>: View {
                 Text(title)
                     .font(.system(.title, design: .rounded, weight: .heavy))
                     .accessibilityAddTraits(.isHeader)
+                    .id(title)
+                    .transition(reduceMotion ? .identity : .push(from: movingBack ? .leading : .trailing))
                     .frame(maxWidth: .infinity, alignment: title == "For what amount?" ? .center : .leading)
                     .padding(.horizontal, 18).padding(.bottom, 12)
             }
@@ -697,6 +699,7 @@ struct EditorChoices<Value: Hashable>: View {
                 } label: {
                     Text(title).font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(theme.surface.opacity(0.52), in: RoundedRectangle(cornerRadius: 18))
                         .contentShape(Rectangle())
                         .background { SlidingHighlight(active: selected, namespace: highlight, color: theme.surface) }
                         .foregroundStyle(selected ? theme.ink : theme.muted)

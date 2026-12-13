@@ -112,14 +112,14 @@ struct PlanningView: View {
                                     }
                                     Divider()
                                 }
-                                Button(section == .trips ? "Add a trip" : section == .loans ? "Add a loan" : "Add item", systemImage: "plus") {
+                                BudgetAction(section == .trips ? "Add a trip" : section == .loans ? "Add a loan" : "Add item", "plus") {
                                     draft = Draft(row: ["id": UUID().uuidString], index: nil)
                                 }
                             }
                         }
                     }
                     .navigationTitle(section.rawValue)
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { BudgetTool("Done", "checkmark") { dismiss() } } }
                 }
             }
         }
@@ -149,7 +149,7 @@ struct PlanningView: View {
         } message: { Text(error ?? "") }
     }
 
-    @State private var goalDetails = false
+    @State private var goalDetails = true
 
     private func goalCover(_ row: [String: Any]) -> some View {
         let target = FinanceBackup.number(row["target"]) ?? 0
@@ -187,7 +187,7 @@ struct PlanningView: View {
         let theme = WorkspaceTheme.named(projectionTheme)
         return VStack(spacing: 14) {
             if section == .goals && !rows.isEmpty {
-                Toggle("Details", isOn: $goalDetails).frame(maxWidth: 130).frame(maxWidth: .infinity, alignment: .trailing)
+                Toggle("Details", isOn: $goalDetails.animation(reduceMotion ? nil : .snappy(duration: 0.28))).frame(maxWidth: 130).frame(maxWidth: .infinity, alignment: .trailing)
             }
             if section == .loans && rows.isEmpty {
                 VStack(spacing: 14) {
@@ -218,7 +218,7 @@ struct PlanningView: View {
                     .font(.headline).frame(maxWidth: section == .loans ? 200 : .infinity, minHeight: 50)
                     .foregroundStyle(.white).background((section == .loans ? Color(hex: 0xAE623B) : theme.deep).gradient, in: Capsule())
             }
-            if !rows.isEmpty { Button("Manage " + section.rawValue.lowercased()) { managing = true } }
+            if !rows.isEmpty { BudgetAction("Manage " + section.rawValue.lowercased(), "slider.horizontal.3") { managing = true } }
         }
     }
 
@@ -340,9 +340,9 @@ struct PlanningView: View {
             }
             EditorPanel(theme: WorkspaceTheme.named(projectionTheme)) {
                 HStack {
-                    Text("Assumptions").font(.headline)
+                    Text("Assumptions").font(.headline).fixedSize(horizontal: true, vertical: false)
                     Spacer()
-                    Button("Use my budget", action: resetProjection).font(.caption.bold())
+                    BudgetAction("Use my budget", "arrow.counterclockwise", action: resetProjection).font(.caption.bold())
                 }
                 LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 12) {
                     assumption("Net income / month", $projectedIncome)
@@ -446,9 +446,9 @@ private struct PlanningEditor: View {
             }
             .navigationTitle(section.rawValue)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { BudgetTool("Cancel", "xmark") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
+                    BudgetTool("Save", "checkmark") {
                         var output = record
                         for field in section.fields {
                             if field.type == .number {
@@ -536,6 +536,8 @@ struct AccountSelector: View {
     let theme: WorkspaceTheme
     @Binding var list: Bool
     let select: (AccountBook.Account) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var accountMode
 
     var body: some View {
         HStack {
@@ -543,32 +545,58 @@ struct AccountSelector: View {
             Spacer()
             HStack(spacing: 0) {
                 ForEach([false, true], id: \.self) { mode in
-                    Button { list = mode } label: {
+                    Button { withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) { list = mode } } label: {
                         Image(systemName: mode ? "list.bullet" : "rectangle.stack")
                             .frame(width: 44, height: 36)
-                            .background(list == mode ? theme.surface : .clear, in: RoundedRectangle(cornerRadius: 9))
+                            .background {
+                                if list == mode {
+                                    RoundedRectangle(cornerRadius: 9).fill(theme.surface)
+                                        .matchedGeometryEffect(id: "mode", in: accountMode)
+                                        .allowsHitTesting(false)
+                                }
+                            }
                     }.buttonStyle(BudgetPressStyle()).accessibilityLabel(mode ? "List" : "Cards")
                         .accessibilityAddTraits(list == mode ? .isSelected : [])
                 }
             }.padding(.horizontal, 4).background(theme.border, in: RoundedRectangle(cornerRadius: 12))
         }
-        ForEach(accounts) { account in
-            let amount = book.balance(account, through: FinanceBackup.dateKey(Date()))
-            Button { select(account) } label: {
-                HStack {
-                    Image(systemName: account.cash ? "banknote.fill" : "building.columns.fill")
-                        .foregroundStyle(list ? theme.gold : Color.white)
-                        .frame(width: 36, height: 36).background(theme.gold.opacity(0.12), in: Circle())
-                    Text(account.name).font(.subheadline.bold())
-                    Spacer()
-                    Text(Money.format(amount)).monospacedDigit().font(.subheadline.bold())
-                        .foregroundStyle(list ? (amount < 0 ? theme.negative : theme.positive) : Color.white)
-                }.padding(12).frame(maxWidth: .infinity, minHeight: list ? 60 : 122)
-                    .foregroundStyle(list ? theme.ink : Color.white)
-                    .background { if list { theme.surface } else { MoneyArtwork() } }
-                    .clipShape(RoundedRectangle(cornerRadius: 14)).contentShape(Rectangle())
-            }.buttonStyle(BudgetPressStyle())
+        if list {
+            ForEach(accounts) { account in accountButton(account) }
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 12) {
+                    ForEach(accounts) { account in
+                        accountButton(account)
+                            .containerRelativeFrame(.horizontal)
+                            .scrollTransition { [reduceMotion] view, phase in
+                                view.scaleEffect(reduceMotion || phase.isIdentity ? 1 : 0.94)
+                            }
+                    }
+                }.scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.viewAligned)
+            .frame(height: 202)
         }
+    }
+
+    private func accountButton(_ account: AccountBook.Account) -> some View {
+        let amount = book.balance(account, through: FinanceBackup.dateKey(Date()))
+        return Button { select(account) } label: {
+            let layout = list ? AnyLayout(HStackLayout()) : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            layout {
+                Image(systemName: account.cash ? "banknote.fill" : "building.columns.fill")
+                    .foregroundStyle(list ? theme.gold : Color.white)
+                    .frame(width: 36, height: 36).background(theme.gold.opacity(0.12), in: Circle())
+                Text(account.name).font(.subheadline.bold())
+                Spacer()
+                Text(Money.format(amount)).monospacedDigit().font(.subheadline.bold())
+                    .foregroundStyle(list ? (amount < 0 ? theme.negative : theme.positive) : Color.white)
+            }.padding(list ? 12 : 20).frame(maxWidth: .infinity, minHeight: list ? 60 : 196, alignment: .leading)
+                .foregroundStyle(list ? theme.ink : Color.white)
+                .background { if list { theme.surface } else { MoneyArtwork() } }
+                .clipShape(RoundedRectangle(cornerRadius: 14)).contentShape(Rectangle())
+        }.buttonStyle(BudgetPressStyle())
+            .accessibilityIdentifier("account.pick." + account.id)
     }
 }
 
@@ -590,7 +618,7 @@ struct AccountCards: View {
                     }.padding(12).frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
                         .foregroundStyle(.white).background(MoneyArtwork())
                         .clipShape(RoundedRectangle(cornerRadius: 13)).contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                }.buttonStyle(BudgetPressStyle())
             }
             Button { open(.add) } label: {
                 VStack(spacing: 8) {
@@ -600,7 +628,7 @@ struct AccountCards: View {
                 }.frame(maxWidth: .infinity, minHeight: 96)
                     .background(theme.border.opacity(0.6), in: RoundedRectangle(cornerRadius: 13))
                     .contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            }.buttonStyle(BudgetPressStyle())
         }
     }
 }
@@ -780,26 +808,80 @@ struct AccountSheet: View {
     }
     private var transferring: Bool { action.id == "transfer" }
     private var title: String {
-        if adding { return ["Account name", "What type of account?", "Account balance?"][step] }
-        return transferring ? ["Transfer from?", "Transfer to?", "For what amount?"][step] : "Edit account"
+        if adding { return ["Account name", "What type of account?", "Description", "Account balance?"][step] }
+        return transferring ? ["Transfer from?", "For what amount?", "To which account?", "Review transfer"][step] : "Edit account"
     }
 
     private func move(_ delta: Int) {
         error = nil
-        withAnimation(reduceMotion ? nil : .snappy) { step = min(2, max(0, step + delta)) }
+        withAnimation(reduceMotion ? nil : .snappy) { step = min(3, max(0, step + delta)) }
+    }
+
+    private var nextTitle: String {
+        if transferring && (step == 0 || step == 2) { return "+ Add another account" }
+        if adding && step == 2 && detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Skip" }
+        return (adding || transferring) && step < 3 ? "Continue" : "Save"
     }
 
     private func next() {
-        if transferring && step < 2 {
-            addDestination = true
+        if transferring {
+            switch step {
+            case 0, 2: addDestination = true
+            case 1:
+                guard (try? Money.positive(amount)) != nil else {
+                    error = "Enter a positive amount."
+                    return
+                }
+                move(1)
+            default: save()
+            }
             return
         }
-        guard adding && step < 2 else { save(); return }
+        guard adding && step < 3 else { save(); return }
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             error = "Enter an account name."
             return
         }
         move(1)
+    }
+
+    private var descriptionSuggestions: [String] {
+        switch type {
+        case "Everyday": return ["Checking", "Joint Account", "Cash"]
+        case "Savings": return ["Savings", "Emergency Fund", "Time Deposit"]
+        case "Investments": return ["Brokerage", "Retirement"]
+        default: return []
+        }
+    }
+
+    @ViewBuilder private var transferFields: some View {
+        if step == 0 || step == 2 {
+            let choices = transferAccounts.filter { step == 0 || $0.id != from }
+            if choices.isEmpty {
+                VStack(spacing: 16) {
+                    Image(systemName: "wallet.bifold").font(.system(size: 46)).foregroundStyle(theme.gold)
+                    Text("Add another account to make a transfer.").foregroundStyle(theme.muted)
+                    BudgetAction("Add an account", "plus") { addDestination = true }
+                }.padding(.vertical, 44)
+            } else {
+                AccountSelector(accounts: choices, book: book, theme: theme, list: $accountList) { account in
+                    if step == 0 { from = account.id; to = "" } else { to = account.id }
+                    move(1)
+                }
+            }
+        } else if step == 1 {
+            TextField("0 €", text: $amount).textFieldStyle(.plain).keyboardType(.decimalPad)
+                .font(.system(size: 54, weight: .heavy, design: .rounded))
+                .foregroundStyle(theme.gold).multilineTextAlignment(.center)
+                .frame(minHeight: 190).accessibilityLabel("Transfer amount")
+        } else {
+            EditorPanel(theme: theme) {
+                LabeledContent("From", value: transferAccounts.first { $0.id == from }?.name ?? "")
+                LabeledContent("To", value: transferAccounts.first { $0.id == to }?.name ?? "")
+                LabeledContent("Amount", value: Money.format((try? Money.positive(amount)) ?? 0)).font(.headline)
+                BudgetDateField(title: "Date", selection: $date, latest: Date())
+            }
+        }
     }
 
     private var types: some View {
@@ -808,7 +890,7 @@ struct AccountSheet: View {
         return LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 12) {
             ForEach(names.indices, id: \.self) { index in
                 let selected = names[index] == type
-                Button { type = names[index] } label: {
+                Button { withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { type = names[index] } } label: {
                     VStack(spacing: 12) {
                         Image(systemName: icons[index]).font(.title2).frame(width: 50, height: 50)
                             .background(.white.opacity(0.2), in: RoundedRectangle(cornerRadius: 14))
@@ -822,27 +904,11 @@ struct AccountSheet: View {
     }
 
     var body: some View {
-        EditorPage(title: title, theme: theme, progress: adding || transferring ? (step + 1, 3) : nil,
+        EditorPage(title: title, theme: theme, progress: adding || transferring ? (step + 1, 4) : nil,
                    back: step > 0 ? { move(-1) } : nil, close: { dismiss() },
-                   actionTitle: step < 2 && transferring ? "+ Add another account" : adding && step < 2 ? "Continue" : "Save", action: next) {
-            if case .transfer = action {
-                if step < 2 {
-                    AccountSelector(accounts: transferAccounts.filter { step == 0 || $0.id != from },
-                                    book: book, theme: theme, list: $accountList) { account in
-                        if step == 0 { from = account.id } else { to = account.id }
-                        move(1)
-                    }
-                    if transferAccounts.count <= step {
-                        Text("Add another account to make a transfer.").foregroundStyle(theme.muted)
-                    }
-                } else {
-                    EditorPanel(theme: theme) {
-                        LabeledContent("From", value: transferAccounts.first { $0.id == from }?.name ?? "")
-                        LabeledContent("To", value: transferAccounts.first { $0.id == to }?.name ?? "")
-                        TextField("Amount (€)", text: $amount).keyboardType(.decimalPad).font(.title2)
-                        BudgetDateField(title: "Date", selection: $date, latest: Date())
-                    }
-                }
+                   actionTitle: nextTitle, action: next) {
+            if transferring {
+                transferFields
             } else {
                 if !adding || step == 0 {
                     if case .edit(let account) = action {
@@ -871,11 +937,17 @@ struct AccountSheet: View {
                     }
                 }
                 if !adding || step == 1 { types }
-                if !adding || step == 2 {
+                if adding && step == 2 {
+                    TextField("Description (optional)", text: $detail)
+                    ForEach(descriptionSuggestions, id: \.self) { suggestion in
+                        BudgetAction(suggestion, "pencil") { detail = suggestion; next() }
+                    }
+                }
+                if !adding || step == 3 {
                     EditorPanel(theme: theme) {
                         TextField("0 €", text: $amount).keyboardType(.numbersAndPunctuation)
                             .font(.largeTitle.bold()).multilineTextAlignment(.center).foregroundStyle(theme.gold)
-                        TextField("Description (optional)", text: $detail)
+                        if !adding { TextField("Description (optional)", text: $detail) }
                         Toggle("Hide from Activity", isOn: $hidden).toggleStyle(BudgetSwitch(theme: theme))
                         if hidden { Text("Included in wealth and available in Wealth → Accounts.").font(.footnote) }
                         BudgetDateField(title: "Opening month", selection: $date, monthOnly: true)

@@ -63,7 +63,7 @@ jobs:
 
   launch:
     runs-on: xcode-27
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -85,7 +85,7 @@ jobs:
           echo "DEVICE=$DEVICE" >> "$GITHUB_ENV"
           echo "ID=$ID" >> "$GITHUB_ENV"
       - name: Test taps, chart drags and wheel selection
-        timeout-minutes: 12
+        timeout-minutes: 20
         run: |
           set -euo pipefail
           TEST_ARGS=(-project NativeBudget.xcodeproj -scheme NativeBudget -configuration Release -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/NativeBudgetSim" -parallel-testing-enabled NO)
@@ -105,11 +105,11 @@ jobs:
       - name: Capture screen previews and verify populated relaunch
         run: |
           set -euo pipefail
-          previews="wheel flow stats activity"
+          previews="wheel flow stats activity income details categories optional account edit-account recurring filters groups plan imports trips stats-filters"
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             previews="wheel flow activity wealth goals loans projection calendar year tracking forecast stats stats-day stats-filters expense income amount details categories optional account edit-account transfer recurring filters settings groups period plan backup imports trips"
           fi
-          for chart in $previews; do
+          for chart in $previews transaction-edit group-edit; do
             SIMCTL_CHILD_BUDGET_SCREEN="$chart" xcrun simctl launch "$DEVICE" "$ID" -ChartPreview
             if [[ "$chart" == wheel ]]; then sleep 16; else sleep 8; fi
             xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/charts/$chart.png"
@@ -142,7 +142,12 @@ jobs:
           name: Chart-previews
           path: |
             ${{ runner.temp }}/charts/*.png
-            ${{ runner.temp }}/charts/touches.mp4
             ${{ runner.temp }}/charts/tests/*.png
             ${{ runner.temp }}/charts/tests/manifest.json
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Simulator-interactions
+          path: ${{ runner.temp }}/charts/touches.mp4
           retention-days: 3
