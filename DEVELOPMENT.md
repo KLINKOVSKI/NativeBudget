@@ -112,6 +112,9 @@ Live cash forecast starts at assigned balances and includes outstanding occurren
 
 ## Verification
 
+- [December 13 Release build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49108764502) passed the core tests, including account visibility, inflation and early salary backup across a year boundary. Verified the downloaded ZIP digest, both IPA executables and the absence of debug and preview dylibs. IPA SHA-256 `B373F6AEF046BE80C2FEF3F781E44D5D4EF1F3AE6DF880792770C50C723E2CE4`.
+- [iPhone simulator check](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49108973908) used the same app sources. Release stayed alive for 12 seconds on a clean installation and another 12 after termination and relaunch with that store. No populated ledger, physical signing, gestures or visual parity tested. An earlier combined workflow timed out before reporting launch. Manual workflow runs now include this separate simulator job. Push builds package independently.
+
 - [Live walkthrough build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49097640441) passed core tests, including the December 13 cash forecast regression, Xcode compilation and unsigned app and widget packaging. Verified the downloaded archive digest and both executable paths. No iPhone runtime or touch tests were performed. The emulator was left on Activity.
 
 - [Custom controls build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49095082136) passed the Foundation tests, Xcode app and widget compilation and unsigned packaging. Verified the ZIP digest and both IPA executables. The source audit found no remaining system picker, menu, context menu, stepper, list or form declarations in App. Physical touch behavior has not been verified.
