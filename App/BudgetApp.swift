@@ -5,6 +5,18 @@ import SwiftData
     private let result = Result {
         let container = try BudgetStore.container()
         #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-ChartPreview") {
+            let key = MonthlyPlan.key(Date())
+            var sample = WorkspacePreferences()
+            sample.income[key] = 370000
+            let values: [(String, Int64)] = [("Housing", 157000), ("Groceries", 35000), ("Transport", 17500),
+                                              ("Dining out", 7500), ("Entertainment", 1200), ("Savings", 80000)]
+            sample.groups = values.enumerated().map { index, pair in
+                WorkspaceGroup(name: pair.0, kind: pair.0 == "Savings" ? .savings : .expense,
+                               categories: [pair.0], colorIndex: index, targets: [key: pair.1])
+            }
+            UserDefaults.standard.register(defaults: ["workspacePreferences.v1": try JSONEncoder().encode(sample)])
+        }
         if ProcessInfo.processInfo.arguments.contains("-TestPopulatedLaunch") {
             let context = ModelContext(container)
             if try context.fetchCount(FetchDescriptor<RecurringRule>()) == 0,

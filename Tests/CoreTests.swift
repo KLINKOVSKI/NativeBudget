@@ -107,7 +107,48 @@ import Foundation
         precondition(points.last?.cents == 357420)
     }
 
+    static func testChartGeometry() {
+        let tracking = BudgetWheel(amounts: [25, 25, 25, 25], showIcons: false)
+        precondition(tracking.hit(x: 0, y: -60) == .sector(0))
+        precondition(tracking.hit(x: 75, y: 1) == .sector(1))
+        precondition(tracking.hit(x: -1, y: 105) == .sector(2))
+        precondition(tracking.hit(x: -99, y: -1) == .sector(3))
+        precondition(tracking.hit(x: 0, y: 51) == .center)
+        precondition(tracking.hit(x: 0, y: 107) == nil)
+        let wheel = BudgetWheel(amounts: [1, 1, 998], showIcons: true)
+        precondition(wheel.hit(x: 0.8, y: -82) == .sector(1))
+        precondition(wheel.hit(x: -5, y: -122) == .sector(0))
+        precondition(wheel.hit(x: -0.01, y: -80) == .sector(2))
+        precondition(BudgetWheel(amounts: [], showIcons: true).hit(x: 0, y: 80) == nil)
+
+        let entries = [
+            LedgerEntry(merchant: "Rent", cents: 99900, category: "Housing", kind: .expense),
+            LedgerEntry(merchant: "Book", cents: 100, category: "Culture", kind: .expense),
+            LedgerEntry(merchant: "Refund", cents: -500, category: "Travel", kind: .expense),
+            LedgerEntry(merchant: "Fund", cents: 5000, category: "Reserve", kind: .savings)
+        ]
+        func flow(_ income: Int64) -> MoneyFlow {
+            MoneyFlow(summary: WorkspaceTotals(entries: entries, pending: [], groups: [],
+                                              income: income, key: "2026-12"), tracking: true)
+        }
+        let short = flow(100000)
+        precondition(short.gap == 4500 && short.credits == 500 && short.total == 105000)
+        let surplus = flow(120000)
+        precondition(surplus.gap == 0 && surplus.destinations.last?.amount == 15500)
+        let bands = surplus.bands(span: 160, minimumRow: 52)
+        precondition(abs(bands.reduce(CGFloat.zero) { $0 + $1.thickness } - 160) < 0.001)
+        precondition(abs(bands[0].thickness / bands[1].thickness - 999) < 0.001)
+        for (left, right) in zip(bands, bands.dropFirst()) {
+            precondition(left.sourceY + left.thickness <= right.sourceY + 0.001)
+            precondition(left.branchY + left.thickness <= right.branchY + 0.001)
+            precondition(left.targetY + left.thickness <= right.targetY + 0.001)
+            precondition(right.rowHeight >= 52)
+        }
+        print("PASS: wheel taps, Sankey proportions, layout spacing, credits and funding gaps")
+    }
+
     static func main() throws {
+        testChartGeometry()
         testLiveCashForecast()
         try testSavingMultipleAccounts()
         let earlySalary = LedgerEntry(id: "pwa-recurring:salary/2027-01-01",
