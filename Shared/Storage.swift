@@ -325,11 +325,13 @@ enum BudgetStore {
         context.insert(StoredEntry(entry)); do { try context.save() } catch { context.rollback(); throw error }
         WidgetCenter.shared.reloadAllTimelines()
     }
-    @MainActor static func post(_ item: WorkspaceOccurrence, into context: ModelContext) throws {
+    @MainActor static func post(_ item: WorkspaceOccurrence, account: String? = nil, into context: ModelContext) throws {
         let id = item.id
         let existing = try context.fetch(FetchDescriptor<StoredEntry>(predicate: #Predicate { $0.id == id }))
         guard existing.isEmpty else { return }
-        try add(LedgerEntry(id: id, date: item.date, merchant: item.name, cents: item.cents,
-                            category: item.category, kind: item.kind, source: "recurring"), into: context)
+        var entry = LedgerEntry(id: id, date: item.date, merchant: item.name, cents: item.cents,
+                            category: item.category, kind: item.kind, source: "recurring")
+        entry.account = account
+        try add(entry, into: context)
     }
 }

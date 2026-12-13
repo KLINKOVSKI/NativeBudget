@@ -42,7 +42,35 @@ import Foundation
         precondition(selected.flatMap(\.categories).filter { $0 == "Groceries" }.count == 1)
     }
 
+    static func testAccounts() {
+        let state: [String: Any] = [
+            "accounts": [["id": "cash", "start": "2026-01", "opening": 100],
+                         ["id": "fund", "start": "2026-01", "opening": 0, "nativeType": "Savings"]],
+            "transfers": [["from": "cash", "to": "fund", "amount": 50, "date": "2026-01-05"]]
+        ]
+        let day = CSVImport.walletDate("2026-01-05")!
+        var purchase = LedgerEntry(date: day, merchant: "Shop", cents: 3500, category: "Food", kind: .expense)
+        let unassigned = purchase
+        purchase.account = "cash"
+        purchase.splits = [ExpenseSplit(category: "Food", subcategory: "", cents: 3000),
+                           ExpenseSplit(category: "Other", subcategory: "", cents: 500)]
+        precondition(purchase.amount(in: "Food") == 3000 && purchase.amount(in: "Rent") == nil)
+        var salary = LedgerEntry(date: day, merchant: "Salary", cents: 370000, category: "Work", kind: .income)
+        salary.account = "cash"
+        var refund = purchase
+        refund.reverseExpenseDirection()
+        var future = salary
+        future.date = CSVImport.walletDate("2026-02-01")!
+        let book = AccountBook(state: state, entries: [purchase, salary, refund, future, unassigned])
+        precondition(book.total(on: day) == 380000 && book.total(on: day, cashOnly: true) == 375000)
+        precondition(book.transfers.count == 1 && book.transfers.first?.cents == 5000)
+        let history = book.history(since: CSVImport.walletDate("2025-12-31")!, through: day)
+        precondition(history.map { $0.cents } == [0, 10000, 380000])
+        precondition((try? Money.transactionCents("0", kind: .expense, refund: false)) == nil)
+    }
+
     static func main() throws {
+        testAccounts()
         testSpendingPlan()
         try testTrackingDirection()
         testMerchantHistory()

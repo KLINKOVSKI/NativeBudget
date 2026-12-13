@@ -36,6 +36,13 @@ public struct LedgerEntry: Codable, Identifiable, Equatable {
         kind == .expense ? expenseContributions.map(\.category) : [category]
     }
 
+    func amount(in filter: String) -> Int64? {
+        if filter.isEmpty { return cents }
+        guard kind == .expense else { return category == filter ? cents : nil }
+        let parts = expenseContributions.filter { $0.category == filter }
+        return parts.isEmpty ? nil : parts.reduce(0) { $0 + $1.cents }
+    }
+
     var expenseContributions: [ExpenseSplit] {
         if let splits, !splits.isEmpty { return splits }
         return [.init(category: category, subcategory: subcategory ?? "", cents: cents)]
@@ -67,6 +74,7 @@ public enum BudgetError: LocalizedError {
 public enum Money {
     static func transactionCents(_ text: String, kind: EntryKind, refund: Bool) throws -> Int64 {
         let value = try cents(text)
+        guard value != 0 else { throw BudgetError.invalidAmount }
         guard kind == .expense else {
             guard value > 0 else { throw BudgetError.invalidAmount }
             return value

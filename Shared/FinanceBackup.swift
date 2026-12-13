@@ -596,3 +596,98 @@ extension FinanceBackup {
         state["allocations"] = allocations
     }
 }
+
+struct AccountBook {
+    struct Account: Identifiable {
+        let id: String
+        let name: String
+        let type: String
+        let opening: Int64
+        let start: String
+        var cash: Bool { type == "Everyday" || type == "Credit" }
+    }
+
+    struct Transfer: Identifiable {
+        let id: String
+        let date: Date
+        let route: String
+        let cents: Int64
+    }
+    let accounts: [Account]
+    private(set) var transfers: [Transfer] = []
+    private var movements: [String: [String: Int64]] = [:]
+
+    init(state: [String: Any] = [:], entries: [LedgerEntry] = []) {
+        var seen = Set<String>()
+        func cents(_ value: Any?) -> Int64? {
+            guard let number = FinanceBackup.number(value) else { return nil }
+            return Int64(exactly: (number * 100).rounded())
+        }
+        let records = state["accounts"] as? [[String: Any]] ?? []
+        accounts = records.compactMap { row in
+            guard let id = row["id"] as? String, !id.isEmpty, seen.insert(id).inserted else { return nil }
+            return Account(id: id, name: row["name"] as? String ?? "Account",
+                           type: row["nativeType"] as? String ?? "Everyday",
+                           opening: cents(row["opening"]) ?? 0,
+                           start: row["start"] as? String ?? "0001-01")
+        }
+        let starts = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0.start) })
+        func eligible(_ id: String, _ day: String) -> Bool {
+            guard let start = starts[id] else { return false }
+            return String(day.prefix(7)) >= start
+        }
+        for entry in entries where entry.kind == .income || entry.kind == .expense {
+            guard let id = entry.account else { continue }
+            let day = FinanceBackup.dateKey(entry.date)
+            if eligible(id, day) {
+                movements[id, default: [:]][day, default: 0] += entry.kind == .income ? entry.cents : -entry.cents
+            }
+        }
+        let names = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0.name) })
+        for row in state["transfers"] as? [[String: Any]] ?? [] {
+            guard let from = row["from"] as? String, let to = row["to"] as? String,
+                  let day = row["date"] as? String, let value = cents(row["amount"]) else { continue }
+            if let date = CSVImport.walletDate(day) {
+                let route = (names[from] ?? "Unknown") + " → " + (names[to] ?? "Unknown")
+                transfers.append(Transfer(id: row["id"] as? String ?? "legacy-\(transfers.count)",
+                                          date: date, route: route, cents: value))
+            }
+            if eligible(from, day) { movements[from, default: [:]][day, default: 0] -= value }
+            if eligible(to, day) { movements[to, default: [:]][day, default: 0] += value }
+        }
+    }
+
+    func balance(_ account: Account, through day: String) -> Int64 {
+        guard day >= account.start else { return 0 }
+        return (movements[account.id] ?? [:]).reduce(account.opening) { sum, event in
+            sum + (event.key <= day ? event.value : 0)
+        }
+    }
+
+    func total(on date: Date = Date(), cashOnly: Bool = false) -> Int64 {
+        let day = FinanceBackup.dateKey(date)
+        return accounts.reduce(0) { sum, account in
+            sum + (cashOnly && !account.cash ? 0 : balance(account, through: day))
+        }
+    }
+
+    func history(since start: Date, through end: Date = Date()) -> [(date: Date, cents: Int64)] {
+        let first = FinanceBackup.dateKey(start)
+        let last = FinanceBackup.dateKey(end)
+        if first >= last { return [(end, total(on: end))] }
+        var changes: [String: Int64] = [first: total(on: start), last: 0]
+        for account in accounts {
+            let opening = account.start + "-01"
+            if opening > first && opening <= last { changes[opening, default: 0] += account.opening }
+            for (day, value) in movements[account.id] ?? [:] where day > first && day <= last {
+                changes[day, default: 0] += value
+            }
+        }
+        var balance: Int64 = 0
+        return changes.keys.sorted().compactMap { day in
+            guard let date = CSVImport.walletDate(day) else { return nil }
+            balance += changes[day] ?? 0
+            return (date, balance)
+        }
+    }
+}
