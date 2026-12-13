@@ -787,6 +787,13 @@ struct LedgerScope: Equatable {
         return value
     }
 
+    static func elapsedMonths(from start: Date, until end: Date, today: Date, calendar: Calendar) -> Int {
+        let stop = start > today ? end : min(end, calendar.dateInterval(of: .month, for: today)?.end ?? end)
+        guard let first = calendar.dateInterval(of: .month, for: start)?.start,
+              let last = calendar.dateInterval(of: .month, for: stop.addingTimeInterval(-1))?.start else { return 1 }
+        return max(1, (calendar.dateComponents([.month], from: first, to: last).month ?? 0) + 1)
+    }
+
     static func elapsedDays(from start: Date, until end: Date, today: Date, calendar: Calendar) -> Int {
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: today)) ?? end
         let stop = start > today ? end : min(end, tomorrow)

@@ -87,6 +87,24 @@ private struct RingPart: Identifiable {
     let value: Int64
     let color: Color
 }
+/// Interpolate only the displayed number. The ledger and accessibility always use the exact amount.
+private struct StatsAmount: View, Animatable {
+    let cents: Int64
+    var animatableData: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(_ value: Int64) {
+        cents = value
+        animatableData = Double(value)
+    }
+
+    var body: some View {
+        let shown = reduceMotion ? cents : Int64(exactly: animatableData.rounded()) ?? cents
+        Text(Money.format(shown)).monospacedDigit()
+            .accessibilityLabel(Money.format(cents))
+    }
+}
+
 private struct ForecastPoint: Identifiable {
     let date: Date
     let value: Int64
@@ -141,11 +159,29 @@ private struct BudgetBars: View {
                 }
             }
             .chartYScale(domain: lower...upper)
+            .chartXAxis {
+                if onSelect != nil && unit == .day {
+                    AxisMarks(values: points.map(\.date)) { value in
+                        if let day = value.as(Date.self) {
+                            let number = Calendar.current.component(.day, from: day)
+                            if points.count <= 7 || number == 1 || number.isMultiple(of: 5) {
+                                AxisValueLabel(centered: true) { Text(String(number)).font(.caption2) }
+                            }
+                        }
+                    }
+                } else if onSelect != nil && unit == .month && points.count == 12 {
+                    AxisMarks(values: points.map(\.date)) { value in
+                        AxisValueLabel(format: .dateTime.month(.narrow), centered: true)
+                    }
+                } else {
+                    AxisMarks()
+                }
+            }
             .chartYAxis(.hidden)
             .chartXSelection(value: $selection)
             .onChange(of: selection) { _, value in
                 guard let onSelect, let value else { return }
-                // Use the center of each visible bucket. Empty days should not swallow a tap.
+                // Keep the detail visible across empty days between bars.
                 let calendar = Calendar.current
                 let day = calendar.dateInterval(of: unit, for: value)?.start ?? value
                 let nearest = points.filter { $0.value != 0 }.min {
@@ -778,9 +814,32 @@ struct RootView: View {
         withAnimation(motion) { selectedRing = selectedRing == part.id ? nil : part.id }
     }
 
-    private func wheel(_ parts: [RingPart], center: Int64, percent: String) -> some View {
+    private func sliceSummary(_ part: RingPart, share: Double) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Circle().fill(part.color).frame(width: 10, height: 10)
+                Text(part.name).lineLimit(1)
+                Spacer(minLength: 4)
+                Text(Money.format(part.value)).lineLimit(1).minimumScaleFactor(0.7)
+            }.font(.caption.bold())
+            ProgressView(value: min(1, share)).tint(part.color)
+            if share > 0 {
+                Text(share.formatted(.percent.precision(.fractionLength(0))) +
+                     (tracking ? " of spending budget" : " of planned income"))
+                    .font(.caption2.bold()).foregroundStyle(theme.muted)
+            }
+        }
+        .padding(12).frame(maxWidth: 230)
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: 16))
+        .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
+        .allowsHitTesting(false)
+    }
+
+    private func wheel(_ parts: [RingPart], center: Int64, percent: String, income: Int64) -> some View {
         let geometry = BudgetWheel(amounts: parts.map(\.value), showIcons: !tracking)
         let selection = parts.first { $0.id == selectedRing }
+        let share = income > 0 ? Double(selection?.value ?? 0) / Double(income) : 0
+        let percentage = share.formatted(.percent.precision(.fractionLength(0)))
         return ZStack {
             if parts.isEmpty {
                 Circle().stroke(theme.border, lineWidth: 26).frame(width: 150, height: 150)
@@ -809,7 +868,7 @@ struct RootView: View {
                 }.allowsHitTesting(false)
             }
             VStack(spacing: 3) {
-                Text(selection.map { Money.format($0.value) } ?? (tracking ? Money.format(center) : percent))
+                Text(selection.map { income > 0 ? percentage : Money.format($0.value) } ?? (tracking ? Money.format(center) : percent))
                     .font(.system(size: tracking || selection != nil ? 24 : 32, weight: .heavy)).monospacedDigit()
                     .lineLimit(1).minimumScaleFactor(0.45).frame(width: 110)
                     .contentTransition(.numericText())
@@ -842,6 +901,13 @@ struct RootView: View {
             }
         }
         .frame(maxWidth: .infinity)
+        .overlay(alignment: .top) {
+            if let selection {
+                sliceSummary(selection, share: share)
+                    .id(selection.id)
+                    .transition(reduceMotion ? .identity : .scale(scale: 0.92, anchor: .bottom).combined(with: .opacity))
+            }
+        }
         .animation(motion, value: center)
     }
 
@@ -853,7 +919,7 @@ struct RootView: View {
             ringControl
             let income = tracking ? summary.spendingLimit : summary.plannedIncome
             let percent = !tracking && income > 0 ? (Double(center) / Double(income)).formatted(.percent.precision(.fractionLength(0))) : "—"
-            wheel(parts, center: center, percent: percent)
+            wheel(parts, center: center, percent: percent, income: income)
             if !tracking && BudgetWheel(amounts: parts.map(\.value), showIcons: true).icons.count < parts.count {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
@@ -869,15 +935,12 @@ struct RootView: View {
             }
             if let part = parts.first(where: { $0.id == selectedRing }) {
                 HStack {
-                    Circle().fill(part.color).frame(width: 10, height: 10)
-                    Text(part.name)
-                    Spacer()
-                    Text(Money.format(part.value)).bold()
-                    Button { withAnimation(motion) { selectedRing = nil } } label: { Image(systemName: "xmark.circle.fill") }
-                        .accessibilityLabel("Close breakdown")
-                }.font(.caption)
-                if let row = summary.rows.first(where: { $0.id == part.id }) {
-                    Button("View group") { detailGroup = row }
+                    if let row = summary.rows.first(where: { $0.id == part.id }) {
+                        destinationButton("View group", "square.grid.2x2.fill", part.color) { detailGroup = row }
+                    }
+                    Button { withAnimation(motion) { selectedRing = nil } } label: {
+                        Image(systemName: "xmark.circle.fill").font(.title2).frame(width: 44, height: 44)
+                    }.accessibilityLabel("Close breakdown")
                 }
                 if part.id == "upcoming" {
                     occurrenceList(pending.filter { $0.kind == .expense })
@@ -1680,23 +1743,29 @@ struct RootView: View {
         return Group {
             if statsRange == "1M" {
                 monthControl(light: true)
+            } else if statsRange == "1Y" {
+                HStack(spacing: 3) {
+                    ForEach(-1...1, id: \.self) { offset in
+                        let date = period.calendar.date(byAdding: .year, value: offset, to: statsAnchor) ?? statsAnchor
+                        if offset == 0 {
+                            Text(date.formatted(.dateTime.year())).font(.title3.bold()).frame(maxWidth: .infinity)
+                        } else {
+                            Button { shiftStats(offset) } label: {
+                                Text(date.formatted(.dateTime.year())).font(.subheadline.bold()).opacity(0.8)
+                                    .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                            }.buttonStyle(BudgetPressStyle())
+                        }
+                    }
+                }
+            } else if statsRange == "All" {
+                Text("All time").font(.title3.bold()).frame(maxWidth: .infinity)
             } else {
                 HStack {
-                    if statsRange != "All" {
-                        Button { shiftStats(-1) } label: { Image(systemName: "chevron.left").foregroundStyle(.white) }.accessibilityLabel("Previous period")
-                    }
-                    Group {
-                        switch statsRange {
-                        case "7 days": Text((statsStart..<last).formatted(.interval.day().month(.abbreviated)))
-                        case "1Y": Text(statsAnchor.formatted(.dateTime.year()))
-                        case "All": Text("All time")
-                        default: Text(month.formatted(.dateTime.month(.abbreviated).year()))
-                        }
-                    }.font(.title3.bold()).frame(maxWidth: .infinity)
-                    if statsRange != "All" {
-                        Button { shiftStats(1) } label: { Image(systemName: "chevron.right").foregroundStyle(.white) }.accessibilityLabel("Next period")
-                    }
-                }.buttonStyle(BudgetPressStyle())
+                    Button { shiftStats(-1) } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Previous period")
+                    Text((statsStart..<last).formatted(.interval.day().month(.abbreviated)))
+                        .font(.title3.bold()).frame(maxWidth: .infinity)
+                    Button { shiftStats(1) } label: { Image(systemName: "chevron.right") }.accessibilityLabel("Next period")
+                }.foregroundStyle(.white).buttonStyle(BudgetPressStyle())
             }
         }.contentShape(Rectangle())
             .simultaneousGesture(swipe { shiftStats($0) })
@@ -1749,7 +1818,8 @@ struct RootView: View {
             $0.kindRaw == (statsIncome ? "income" : "expense") && $0.date >= previous && $0.date < start
         }.reduce(Int64(0)) { $0 + (statsScope.filtered($1.value, groups: groups, trips: trips)?.cents ?? 0) }
         let change = total - prior
-        let label = statsRange == "1M" && startDay == 1 ? previous.formatted(.dateTime.month(.wide)) : "previous period"
+        let label = statsRange == "1Y" ? previous.formatted(.dateTime.year()) :
+            statsRange == "1M" && startDay == 1 ? previous.formatted(.dateTime.month(.wide)) : "previous period"
         return HStack {
             Image(systemName: change == 0 ? "equal" : change > 0 ? "arrow.up.right" : "arrow.down.right")
                 .frame(width: 32, height: 32).background(.quaternary, in: Circle())
@@ -1814,8 +1884,13 @@ struct RootView: View {
         let spending = candidates.compactMap { statsScope.filtered($0.value, groups: groups, trips: trips) }
         let unit: Calendar.Component = statsRange == "1Y" || statsRange == "All" ? .month : .day
         let buckets = Dictionary(grouping: spending) { calendar.dateInterval(of: unit, for: $0.date)?.start ?? $0.date }
-        let dates = statsRange == "7 days" ? (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
-            : statsRange == "1M" ? period.days : buckets.keys.sorted()
+        let dates: [Date]
+        switch statsRange {
+        case "7 days": dates = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+        case "1M": dates = period.days
+        case "1Y": dates = (0..<12).compactMap { calendar.date(byAdding: .month, value: $0, to: start) }
+        default: dates = buckets.keys.sorted()
+        }
         let bars = dates.map { day in
             ForecastPoint(date: day, value: (buckets[day] ?? []).reduce(Int64(0)) { $0 + $1.cents })
         }
@@ -1836,12 +1911,15 @@ struct RootView: View {
             CategoryTotal(name: $0.key, cents: $0.value.reduce(0) { $0 + $1.cents })
         }.sorted { $0.cents > $1.cents }
         let sum = spending.reduce(Int64(0)) { $0 + $1.cents }
-        let days = LedgerScope.elapsedDays(from: start, until: end, today: Date(), calendar: calendar)
-        let average = Int64((Double(sum) / Double(days)).rounded())
+        let count = unit == .month
+            ? LedgerScope.elapsedMonths(from: start, until: end, today: Date(), calendar: calendar)
+            : LedgerScope.elapsedDays(from: start, until: end, today: Date(), calendar: calendar)
+        let average = Int64((Double(sum) / Double(count)).rounded())
         return VStack(alignment: .leading, spacing: 14) {
             card {
                 HStack {
-                    BudgetSegments("Measure", selection: $statsIncome, options: [(false, "Expense"), (true, "Income")])
+                    BudgetSegments("Measure", selection: $statsIncome, options: [(false, "Expense"), (true, "Income")],
+                                   activeColor: statsIncome ? theme.positive : theme.negative)
                     Button { showStatsFilters = true } label: {
                         Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44)
                             .background(statsScope.active ? theme.gold.opacity(0.23) : theme.background, in: Circle())
@@ -1853,9 +1931,12 @@ struct RootView: View {
                 }
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(Money.format(sum)).font(.title.bold()).minimumScaleFactor(0.6).lineLimit(1)
-                            .contentTransition(.numericText(value: Double(sum))).accessibilityIdentifier("stats.total")
-                        if statsRange == "1M" {
+                        StatsAmount(sum).font(.title.bold()).minimumScaleFactor(0.6).lineLimit(1)
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.52), value: sum)
+                            .accessibilityIdentifier("stats.total")
+                        if statsRange == "1Y" {
+                            Text(start.formatted(.dateTime.year())).font(.caption).foregroundStyle(theme.muted)
+                        } else if statsRange == "1M" {
                             Text(startDay == 1 ? month.formatted(.dateTime.month(.wide).year()) :
                                  (start..<end.addingTimeInterval(-1)).formatted(.interval.day().month(.abbreviated)))
                                 .font(.caption).foregroundStyle(theme.muted)
@@ -1863,8 +1944,9 @@ struct RootView: View {
                     }
                     Spacer()
                     VStack(alignment: .trailing) {
-                        Text(Money.format(average)).font(.headline.bold())
-                        Text("average / day").font(.caption).foregroundStyle(theme.muted)
+                        StatsAmount(average).font(.headline.bold()).minimumScaleFactor(0.65).lineLimit(1)
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.52), value: average)
+                        Text(unit == .month ? "average / month" : "average / day").font(.caption).foregroundStyle(theme.muted)
                     }
                 }.foregroundStyle(statsIncome ? theme.positive : theme.negative)
                 if statsRange != "All" { comparison(start: start, total: sum, groups: groups, trips: trips) }
