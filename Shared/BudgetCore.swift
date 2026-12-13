@@ -753,7 +753,7 @@ struct MoneyFlow {
 }
 
 /// Filter the contributions, leaving the original transaction intact for editing.
-struct LedgerScope {
+struct LedgerScope: Equatable {
     var groupID = ""
     var category = ""
     var tripsOnly = false

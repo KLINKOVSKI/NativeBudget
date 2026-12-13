@@ -4,6 +4,16 @@
  classes = {};
  objectVersion = 56;
  objects = {
+  000000000000000000000050 = { isa = PBXNativeTarget; buildConfigurationList = 000000000000000000000057; buildPhases = (000000000000000000000054,); buildRules = (); dependencies = (000000000000000000000059,); name = InteractionTests; productName = InteractionTests; productReference = 000000000000000000000052; productType = "com.apple.product-type.bundle.ui-testing"; };
+  000000000000000000000051 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InteractionTests.swift; sourceTree = "<group>"; };
+  000000000000000000000052 = { isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = InteractionTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+  000000000000000000000053 = { isa = PBXBuildFile; fileRef = 000000000000000000000051; };
+  000000000000000000000054 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000053,); runOnlyForDeploymentPostprocessing = 0; };
+  000000000000000000000055 = { isa = XCBuildConfiguration; buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = org.example.nativebudget.InteractionTests; PRODUCT_NAME = "$(TARGET_NAME)"; GENERATE_INFOPLIST_FILE = YES; TEST_TARGET_NAME = NativeBudget; SUPPORTED_PLATFORMS = iphonesimulator; }; name = Debug; };
+  000000000000000000000056 = { isa = XCBuildConfiguration; buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = org.example.nativebudget.InteractionTests; PRODUCT_NAME = "$(TARGET_NAME)"; GENERATE_INFOPLIST_FILE = YES; TEST_TARGET_NAME = NativeBudget; SUPPORTED_PLATFORMS = iphonesimulator; }; name = Release; };
+  000000000000000000000057 = { isa = XCConfigurationList; buildConfigurations = (000000000000000000000055, 000000000000000000000056,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+  000000000000000000000058 = { isa = PBXContainerItemProxy; containerPortal = 000000000000000000000001; proxyType = 1; remoteGlobalIDString = 000000000000000000000002; remoteInfo = NativeBudget; };
+  000000000000000000000059 = { isa = PBXTargetDependency; target = 000000000000000000000002; targetProxy = 000000000000000000000058; };
   000000000000000000000041 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MerchantRulesView.swift; sourceTree = "<group>"; };
   000000000000000000000042 = { isa = PBXBuildFile; fileRef = 000000000000000000000041; };
   000000000000000000000043 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BudgetControls.swift; sourceTree = "<group>"; };
@@ -39,8 +49,8 @@
   000000000000000000000010 = { isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Widget.entitlements; sourceTree = "<group>"; };
   000000000000000000000011 = { isa = PBXGroup; children = (00000000000000000000000E, 00000000000000000000000F, 000000000000000000000010,); path = Widget; sourceTree = "<group>"; };
   000000000000000000000012 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreTests.swift; sourceTree = "<group>"; };
-  000000000000000000000013 = { isa = PBXGroup; children = (000000000000000000000012,); path = Tests; sourceTree = "<group>"; };
-  000000000000000000000014 = { isa = PBXGroup; children = (000000000000000000000004, 000000000000000000000005,); name = Products; sourceTree = "<group>"; };
+  000000000000000000000013 = { isa = PBXGroup; children = (000000000000000000000012, 000000000000000000000051,); path = Tests; sourceTree = "<group>"; };
+  000000000000000000000014 = { isa = PBXGroup; children = (000000000000000000000004, 000000000000000000000005, 000000000000000000000052,); name = Products; sourceTree = "<group>"; };
   000000000000000000000015 = { isa = PBXGroup; children = (00000000000000000000000A, 00000000000000000000000D, 000000000000000000000011, 000000000000000000000013, 000000000000000000000014,); sourceTree = "<group>"; };
   000000000000000000000016 = { isa = PBXBuildFile; fileRef = 000000000000000000000007; };
   000000000000000000000017 = { isa = PBXBuildFile; fileRef = 000000000000000000000008; };
@@ -71,7 +81,7 @@
   00000000000000000000002F = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
   000000000000000000000030 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
   000000000000000000000003 = { isa = PBXNativeTarget; buildConfigurationList = 00000000000000000000002C; buildPhases = (00000000000000000000001F, 00000000000000000000002F, 000000000000000000000030,); buildRules = (); dependencies = (); name = BudgetWidget; productName = BudgetWidget; productReference = 000000000000000000000005; productType = "com.apple.product-type.app-extension"; };
-  000000000000000000000001 = { isa = PBXProject; attributes = { LastUpgradeCheck = 1600; TargetAttributes = { 000000000000000000000002 = { CreatedOnToolsVersion = 16.0; SystemCapabilities = { com.apple.ApplicationGroups.iOS = { enabled = 1; }; }; }; 000000000000000000000003 = { CreatedOnToolsVersion = 16.0; SystemCapabilities = { com.apple.ApplicationGroups.iOS = { enabled = 1; }; }; }; }; }; buildConfigurationList = 000000000000000000000026; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base,); mainGroup = 000000000000000000000015; productRefGroup = 000000000000000000000014; projectDirPath = ""; projectRoot = ""; targets = (000000000000000000000002, 000000000000000000000003,); };
+  000000000000000000000001 = { isa = PBXProject; attributes = { LastUpgradeCheck = 1600; TargetAttributes = { 000000000000000000000002 = { CreatedOnToolsVersion = 16.0; SystemCapabilities = { com.apple.ApplicationGroups.iOS = { enabled = 1; }; }; }; 000000000000000000000003 = { CreatedOnToolsVersion = 16.0; SystemCapabilities = { com.apple.ApplicationGroups.iOS = { enabled = 1; }; }; }; }; }; buildConfigurationList = 000000000000000000000026; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base,); mainGroup = 000000000000000000000015; productRefGroup = 000000000000000000000014; projectDirPath = ""; projectRoot = ""; targets = (000000000000000000000002, 000000000000000000000003, 000000000000000000000050,); };
  };
  rootObject = 000000000000000000000001;
 }

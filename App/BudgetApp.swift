@@ -32,6 +32,14 @@ import SwiftData
             item.account = "cash"
             context.insert(StoredEntry(item))
             context.insert(RecurringRule(name: "Groceries", cents: 1129, category: "Groceries", kind: .expense, day: 3))
+            if ProcessInfo.processInfo.environment["BUDGET_SCREEN"] == "stats-paid" {
+                let first = Calendar.current.dateInterval(of: .month, for: Date())!.start
+                for (day, source, amount) in [(5, "Salary", 370000), (24, "Bonus", 15000)] {
+                    let date = Calendar.current.date(byAdding: .day, value: day - 1, to: first)!
+                    context.insert(StoredEntry(LedgerEntry(date: date, merchant: source, cents: Int64(amount),
+                                                           category: source, kind: .income)))
+                }
+            }
             try context.save()
             return preview
         }

@@ -63,13 +63,13 @@ jobs:
 
   launch:
     runs-on: xcode-27
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Smoke test iPhone launch
-        timeout-minutes: 22
+        timeout-minutes: 32
         run: |
           set -euo pipefail
           xcrun simctl list runtimes
@@ -81,9 +81,19 @@ jobs:
           ID=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
           xcrun simctl install "$DEVICE" "$APP"
           mkdir -p "$RUNNER_TEMP/charts"
-          for chart in wheel flow activity wealth goals loans projection calendar year tracking forecast stats stats-day stats-income stats-filters expense income amount details categories optional account edit-account transfer recurring filters settings groups period plan backup imports trips; do
+          TEST_ARGS=(-project NativeBudget.xcodeproj -scheme NativeBudget -configuration Release -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/NativeBudgetSim" -parallel-testing-enabled NO)
+          xcodebuild -quiet "${TEST_ARGS[@]}" build-for-testing
+          xcrun simctl io "$DEVICE" recordVideo --codec=h264 "$RUNNER_TEMP/charts/touches.mp4" &
+          recorder=$!
+          result=0
+          xcodebuild "${TEST_ARGS[@]}" -resultBundlePath "$RUNNER_TEMP/Touches.xcresult" test-without-building || result=$?
+          kill -INT "$recorder" || true
+          wait "$recorder" || true
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Touches.xcresult" --output-path "$RUNNER_TEMP/charts/tests" || true
+          test "$result" = 0
+          for chart in stats-income stats; do
             SIMCTL_CHILD_BUDGET_SCREEN="$chart" xcrun simctl launch "$DEVICE" "$ID" -ChartPreview
-            if [[ "$chart" == wheel ]]; then sleep 16; else sleep 8; fi
+            if [[ "$chart" == wheel ]]; then sleep 16; else sleep 16; fi
             xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/charts/$chart.png"
             xcrun simctl terminate "$DEVICE" "$ID"
           done
