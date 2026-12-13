@@ -186,15 +186,24 @@ struct RuleEditor: View {
             let calendar = Calendar.current
             let labels = calendar.standaloneWeekdaySymbols
             let fallback = [(calendar.component(.weekday, from: scheduleAnchor) + 5) % 7]
+            Text("DAYS OF THE WEEK").font(.caption2.bold()).foregroundStyle(theme.muted)
+            HStack(spacing: 3) {
             ForEach(0..<7) { index in
-                Toggle(labels[(index + 1) % 7], isOn: Binding(
-                    get: { (pattern.weekdays ?? fallback).contains(index) },
-                    set: { enabled in
-                        var selection = Set(pattern.weekdays ?? fallback)
-                        if enabled { selection.insert(index) } else { selection.remove(index) }
-                        pattern.weekdays = selection.sorted()
-                    }
-                ))
+                let chosen = (pattern.weekdays ?? fallback).contains(index)
+                let title = labels[(index + 1) % 7]
+                Button {
+                    var selection = Set(pattern.weekdays ?? fallback)
+                    if chosen { selection.remove(index) } else { selection.insert(index) }
+                    pattern.weekdays = selection.sorted()
+                } label: {
+                    Text(String(title.prefix(1))).font(.subheadline.bold())
+                        .foregroundStyle(chosen ? Color.white : theme.ink)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background { Circle().fill(chosen ? theme.deep : theme.background) }
+                        .contentShape(Rectangle())
+                }.buttonStyle(BudgetPressStyle(minimumWidth: 0))
+                    .accessibilityLabel(title).accessibilityAddTraits(chosen ? .isSelected : [])
+            }
             }
         case .monthly, .twiceMonthly, .yearly:
             Text("Day of month").font(.subheadline.bold())
@@ -287,20 +296,34 @@ struct ScheduledOccurrenceRow: View {
     let categoryHistory: () -> [EntryKind: [String]]
     let schedule: () -> RecurringRule?
 
+    private var incoming: Bool { item.kind == .income }
+    private var due: Bool { Calendar.current.startOfDay(for: item.date) < Calendar.current.startOfDay(for: Date()) }
+    private var signedAmount: String { (incoming ? "+" : "−") + Money.format(item.cents) }
+
+    private func badge(_ size: CGFloat) -> some View {
+        Image(systemName: incoming ? "banknote" : item.category.lowercased().contains("grocer") ? "cart" : "arrow.triangle.2.circlepath")
+            .font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(incoming ? theme.deep : Color.teal, in: RoundedRectangle(cornerRadius: size * 0.32))
+    }
+
     var body: some View {
+        let color = incoming ? theme.positive : theme.negative
         Button { showingDetails = true } label: {
-            HStack {
-                Image(systemName: "clock").foregroundStyle(theme.gold).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.name).font(.subheadline.weight(.semibold))
-                    Text(item.date.formatted(.dateTime.day().month(.abbreviated)))
+            HStack(spacing: 12) {
+                badge(36)
+                    .overlay(alignment: .topTrailing) {
+                        if due { Circle().fill(theme.negative).frame(width: 9, height: 9).offset(x: 3, y: -3) }
+                    }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.name).font(.subheadline.bold())
+                    Text(due ? "Tap to confirm" : item.date.formatted(.dateTime.day().month(.abbreviated)))
                         .font(.caption).foregroundStyle(theme.muted)
                 }
-                Spacer()
-                Text(Money.format(item.cents)).bold()
-                    .foregroundStyle(item.kind == .income ? theme.positive : theme.negative)
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(theme.muted)
-            }.frame(minHeight: 44)
+                Spacer(minLength: 0)
+                Text(signedAmount).font(.subheadline.bold()).foregroundStyle(color)
+                    .padding(.horizontal, 9).padding(.vertical, 5).background(theme.surface, in: Capsule())
+            }.padding(10).background(color.opacity(due ? 0.19 : 0.07), in: RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(BudgetPressStyle())
         .accessibilityHint("Opens scheduled payment details")
@@ -312,17 +335,20 @@ struct ScheduledOccurrenceRow: View {
     @State private var editAfterDismissal = false
 
     private var details: some View {
-        EditorPage(title: item.name, theme: theme, close: { showingDetails = false },
-                   actionTitle: item.kind == .income ? "Record income" : "Record payment", action: record) {
+        EditorPage(title: "", theme: theme, close: { showingDetails = false },
+                   actionTitle: (incoming ? "Record income · " : "Record payment · ") + Money.format(item.cents), action: record) {
+            VStack(spacing: 18) {
+                badge(82)
+                Text(item.name).font(.title2.bold())
+                Text(signedAmount).font(.largeTitle.bold()).foregroundStyle(theme.muted)
+                Text("To confirm").font(.caption.bold()).padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(theme.gold.opacity(0.24), in: Capsule())
+            }.frame(maxWidth: .infinity).padding(.vertical, 20)
             EditorPanel(theme: theme) {
-                Label("Scheduled", systemImage: "clock").foregroundStyle(theme.gold)
-                Text(Money.format(item.cents)).font(.system(.largeTitle, design: .rounded, weight: .semibold))
-                    .foregroundStyle(item.kind == .income ? theme.positive : theme.negative)
-                Divider()
-                LabeledContent("Date", value: item.date.formatted(.dateTime.weekday(.wide).day().month(.wide).year()))
-                LabeledContent("Type", value: item.kind.title)
                 LabeledContent("Category", value: item.category)
                 if item.kind == .income || item.kind == .expense { AccountPicker(selection: $accountID) }
+                Divider()
+                LabeledContent("Date", value: item.date.formatted(.dateTime.weekday(.wide).day().month(.wide).year()))
                 if let rule = schedule() {
                     LabeledContent("Frequency", value: rule.pattern.frequency.title)
                     Button {

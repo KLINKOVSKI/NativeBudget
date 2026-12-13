@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 import WidgetKit
 
 let palette: [Color] = [Color(hex: 0x997410), Color(hex: 0x189c90), Color(hex: 0x1767ac), Color(hex: 0xbf654e), Color(hex: 0x8970d9), Color(hex: 0x458f63), Color(hex: 0x9a628d), Color(hex: 0x687b91)]
-private extension Color {
+extension Color {
     init(hex: UInt32) { self.init(red: Double((hex >> 16) & 255) / 255, green: Double((hex >> 8) & 255) / 255, blue: Double(hex & 255) / 255) }
 }
 struct WorkspaceTheme {
@@ -21,7 +21,7 @@ struct WorkspaceTheme {
     let negative: Color
     static func named(_ name: String) -> Self {
         let values: [String: [UInt32]] = [
-            "Cream": [0xf3efe6,0xffffff,0x38342e,0x807a70,0xe9e3d8,0x397858,0x214d38,0x957329,0x397858,0xb34a59],
+            "Cream": [0xf5f1e9,0xffffff,0x302b25,0x786f65,0xebe5db,0x3e7c5e,0x14392f,0x8b6c3e,0x397858,0xbc4943],
             "Forest": [0xe7eee8,0xffffff,0x263c31,0x5b7064,0xd7e2d9,0x32654a,0x234b36,0x668359,0x32654a,0xb34a59],
             "Ocean": [0xeaf1f6,0xffffff,0x263b4b,0x586d7d,0xd7e3ed,0x286488,0x173f60,0x387d9f,0x397858,0xb34a59],
             "Lavender": [0xf0edf8,0xffffff,0x3b324e,0x6d627d,0xe3dced,0x7255a3,0x49336f,0x8666b3,0x397858,0xb34a59],
@@ -100,6 +100,7 @@ private struct BudgetBars: View {
     let theme: WorkspaceTheme
     let income: Bool
     var forecast = false
+    var onSelect: ((Date?) -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var ready = false
     @State private var selection: Date?
@@ -137,7 +138,8 @@ private struct BudgetBars: View {
             }
             .chartYScale(domain: lower...upper)
             .chartXSelection(value: $selection)
-            .frame(height: forecast ? 184 : 148)
+            .onChange(of: selection) { _, _ in onSelect?(selected?.date) }
+            .frame(height: forecast ? 196 : 175)
             .animation(reduceMotion ? nil : .smooth(duration: 0.5), value: ready)
             .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: values)
             .task {
@@ -171,7 +173,6 @@ private struct CalendarDayActivity {
 
 struct RootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var tabIndicator
     @Namespace private var pageIndicator
     @Namespace private var ringIndicator
     @State private var tabForward = true
@@ -229,7 +230,10 @@ struct RootView: View {
     @State private var accountAction: AccountAction?
     @State private var savedAccount: AccountBook.Account?
     @State private var deletingRule: RecurringRule?
-    @State private var statsRange = "1M"
+    @State private var statsRange = "7 days"
+    @State private var statsAnchor = Date()
+    @State private var wealthRange = "All"
+    @State private var hideWorth = false
     @Query private var documents: [StoredFinanceBackup]
 
     private var book: AccountBook {
@@ -275,7 +279,19 @@ struct RootView: View {
     @State private var detailGroup: WorkspaceRow?
     @State private var message: String?
     @State private var search = ""
-    @State private var activityMode = false
+    @State private var showActivityFilters = false
+    @State private var searching = false
+    @State private var accountFilter = ""
+    @State private var refundsOnly = false
+    @FocusState private var searchFocused: Bool
+
+    private func clearFilters() {
+        activityCategory = ""
+        activityType = ""
+        accountFilter = ""
+        refundsOnly = false
+        search = ""
+    }
     @State private var reviewingCategories = false
     @State private var activityCategory = ""
     @State private var activityType = ""
@@ -314,6 +330,7 @@ struct RootView: View {
     }
     private func persist(_ value: WorkspacePreferences) { do { preferencesData = try JSONEncoder().encode(value) } catch { message = error.localizedDescription } }
     private func selectPeriod(_ date: Date) {
+        expandedDay = false
         monthForward = date > month
         month = date
         selectedDay = defaultDate
@@ -332,6 +349,7 @@ struct RootView: View {
         let current = WorkspacePeriod(month: today, startDay: startDay)
         let date = current.contains(today) ? today : (Calendar.current.date(byAdding: .day, value: -1, to: current.start) ?? today)
         selectPeriod(date)
+        expandedDay = true
         yearMode = false
     }
     private func openAdd(_ date: Date, kind: EntryKind = .expense) { entryDate = date; entryKind = kind; adding = true }
@@ -433,7 +451,7 @@ struct RootView: View {
                 ZStack(alignment: .top) {
                     LazyVStack(alignment: .leading, spacing: 16) {
                         switch tab {
-                        case 4: WealthPage(book: book, theme: theme) { accountAction = $0 }
+                        case 4: WealthPage(book: book, theme: theme, range: $wealthRange) { accountAction = $0 }
                         case 0: goals
                         case 1: activity
                         case 3: stats
@@ -446,37 +464,59 @@ struct RootView: View {
                         .transition(slide(pageForward))
                 }
                 .background(alignment: .top) {
-                    if tab == 2 { theme.deep.frame(height: 16) }
+                    if tab == 2 { theme.deep.frame(height: 40) }
+                    if tab == 4 || tab == 3 { (headerColors.last ?? theme.background).frame(height: 50) }
                 }
             }
         }.background(theme.background).budgetInputs(theme)
     }
 
+    private var headerColors: [Color] {
+        if tab == 4 { return [Color(hex: 0xE9CE84), Color(hex: 0xAD832D)] }
+        if tab == 3 { return statsIncome ? [Color(hex: 0x5CA87D), theme.positive] : [Color(hex: 0xDB7666), Color(hex: 0x9B4233)] }
+        return [theme.background, theme.background]
+    }
+
     private var plainHeader: some View {
-        VStack(spacing: 10) {
-            HStack {
-                Text(["Goals", "Activity", "Budget", "Stats", "Wealth"][tab]).font(.title2.bold())
-                Spacer()
+        VStack(spacing: 6) {
+            HStack(spacing: 0) {
+                if tab == 3 {
+                    statsNavigation
+                } else {
+                    Color.clear.frame(width: 46, height: 1)
+                    Text(tab == 4 ? "NET WORTH" : tab == 1 ? "Total wealth" : goalPage == .loans ? "Loans" : goalPage == .projection ? "Projection" : "Goals")
+                        .font(tab == 0 ? .headline : .subheadline.weight(.medium))
+                        .tracking(tab == 4 ? 1 : 0).frame(maxWidth: .infinity)
+                }
                 roundButton("gearshape") { showSettings = true }
             }
             if tab == 4 || tab == 1 {
-                let amount = book.total(cashOnly: tab == 1)
-                Text(tab == 4 ? "Net worth" : "Total cash").font(.subheadline.weight(.medium))
-                Text(Money.format(amount)).font(.system(.largeTitle, design: .rounded, weight: .bold))
-                    .lineLimit(1).minimumScaleFactor(0.55).monospacedDigit()
-                    .contentTransition(.numericText(value: Double(amount)))
-                    .animation(motion, value: amount)
+                let amount = book.total()
+                Button { withAnimation(motion) { hideWorth.toggle() } } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: hideWorth ? "eye.slash" : "eye").font(.subheadline)
+                        Text(hideWorth ? "••••" : Money.format(amount))
+                            .font(.system(.largeTitle, design: .rounded, weight: .heavy))
+                            .lineLimit(1).minimumScaleFactor(0.55).monospacedDigit()
+                            .contentTransition(.numericText(value: Double(amount)))
+                            .animation(motion, value: amount)
+                    }
+                }.buttonStyle(BudgetPressStyle()).accessibilityHint("Toggle header amount")
+            }
+            if tab == 4 {
+                BudgetSegments("Period", selection: $wealthRange, options: ["1M", "YTD", "1Y", "All"].map { ($0, $0) })
+                    .frame(maxWidth: 280)
             } else if tab == 3 {
-                monthControl(light: true)
-            } else {
-                BudgetSegments("Goals", selection: $goalPage,
-                               options: [(.goals, "Goals"), (.loans, "Loans"), (.projection, "Projection")])
+                BudgetSegments("Range", selection: $statsRange, options: ["7 days", "1M", "1Y", "All"].map { ($0, $0) })
+            } else if tab == 0 {
+                BudgetSegments("Goals", selection: $goalPage, options: [(.goals, "Goals"), (.loans, "Loans"), (.projection, "Projection")])
             }
         }
-        .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 16)
-        .foregroundStyle(.white)
-        .background((tab == 4 ? theme.gold : tab == 3 && !statsIncome ? theme.negative : theme.deep).ignoresSafeArea(edges: .top))
+        .padding(.horizontal, 14).padding(.bottom, 6)
+        .foregroundStyle(tab == 4 || tab == 3 ? Color.white : theme.ink)
+        .background(LinearGradient(colors: headerColors, startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .top))
     }
+
     private func roundButton(_ icon: String, action: @escaping () -> Void) -> some View { Button(action:action) { Image(systemName:icon).font(.system(size:19,weight:.medium)).frame(width:46,height:46).background(Color.white.opacity(0.15),in:RoundedRectangle(cornerRadius:13)) }.buttonStyle(BudgetPressStyle()).accessibilityLabel(icon == "plus" ? "Add transaction" : "Settings") }
     private var budgetHeader: some View {
         VStack(spacing: 12) {
@@ -515,7 +555,7 @@ struct RootView: View {
             }
             .padding(4).background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
             .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.2)) }
-            if budgetView != 0 || !yearMode {
+            if budgetView == 1 {
                 Button { editingPeriod = true } label: {
                     Label(periodRange.formatted(.interval.day().month(.abbreviated)), systemImage: "chevron.down")
                         .font(.caption.weight(.semibold)).padding(.horizontal, 13)
@@ -568,8 +608,14 @@ struct RootView: View {
                     VStack(spacing: 4) {
                         Image(systemName: ["target", "arrow.up.arrow.down", "calendar", "chart.bar.xaxis", "wallet.bifold"][index])
                             .font(.system(size: 20, weight: selected ? .semibold : .regular))
-                            .frame(width: 52, height: 31)
-                            .background { SlidingHighlight(active: selected, namespace: tabIndicator, color: theme.positive.opacity(0.16)) }
+                            .frame(width: 50, height: 30)
+                            .overlay(alignment: .topTrailing) {
+                                if index == 1 && pending.contains(where: { $0.date < Calendar.current.startOfDay(for: Date()) }) {
+                                    Circle().fill(theme.negative).frame(width: 8, height: 8)
+                                } else if index == 2 && !pending.isEmpty {
+                                    Circle().fill(Color.orange).frame(width: 8, height: 8)
+                                }
+                            }
                             .scaleEffect(selected && !reduceMotion ? 1.08 : 1)
                         Text(["Goals", "Activity", "Budget", "Stats", "Wealth"][index])
                             .font(.caption.weight(selected ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.7)
@@ -579,7 +625,7 @@ struct RootView: View {
             }
         }
         .padding(.horizontal, 4).padding(.vertical, 2)
-        .background(theme.surface.ignoresSafeArea(edges: .bottom))
+        .background(theme.background.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Rectangle().fill(theme.border).frame(height: 1) }
     }
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View { VStack(alignment:.leading,spacing:12,content:content).padding(14).frame(maxWidth:.infinity,alignment:.leading).background(theme.surface,in:RoundedRectangle(cornerRadius:20)).overlay(RoundedRectangle(cornerRadius:20).strokeBorder(theme.border,lineWidth:1).allowsHitTesting(false)) }
@@ -740,7 +786,12 @@ struct RootView: View {
                     .font(.caption).foregroundStyle(theme.muted)
             }
             HStack(spacing:7) { if tracking { metric("Expenses",totals.actualExpenses,theme.negative); metric("Upcoming",totals.scheduledExpenses,theme.negative); metric("Remaining",totals.spendingLeft,totals.spendingLeft < 0 ? theme.negative : theme.positive) } else { metric("Expenses",totals.plannedExpenses,theme.negative); metric("Savings & free",center,theme.positive) } }
-            GeometryReader { proxy in HStack(spacing:0) { ForEach(parts) { p in Rectangle().fill(p.color).frame(width:proxy.size.width*CGFloat(p.value)/CGFloat(total)) } }.frame(maxWidth:.infinity,alignment:.leading).background(theme.border).clipShape(Capsule()) }.frame(height:17).animation(motion, value: parts.map(\.value))
+            if tracking {
+                balanceStrip([(totals.actualExpenses, theme.negative), (totals.scheduledExpenses, theme.negative.opacity(0.45)),
+                              (max(0, totals.spendingLeft), theme.border)])
+            } else {
+                balanceStrip([(totals.plannedExpenses, theme.negative), (max(0, center), theme.positive)])
+            }
             if !tracking && totals.unallocated < 0 { Text("Overallocated by \(Money.format(-totals.unallocated))").font(.caption).foregroundStyle(theme.negative) }
         }
     }
@@ -855,6 +906,19 @@ struct RootView: View {
         }
     }
 
+    @State private var expandedDay = false
+
+    private func balanceStrip(_ values: [(Int64, Color)]) -> some View {
+        let sum = max(1, values.reduce(0.0) { $0 + abs(Double($1.0)) })
+        return GeometryReader { proxy in
+            HStack(spacing: 0) {
+                ForEach(values.indices, id: \.self) { i in
+                    values[i].1.frame(width: proxy.size.width * abs(Double(values[i].0)) / sum)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).background(theme.border).clipShape(Capsule())
+        }.frame(height: 22).accessibilityHidden(true)
+    }
+
     private var calendarView: some View {
         VStack(alignment: .leading, spacing: 14) {
             ViewThatFits(in: .horizontal) {
@@ -865,8 +929,10 @@ struct RootView: View {
                 let activity = calendarActivity
                 calendarGrid(activity)
                     .id(key).transition(slide(monthForward))
-                calendarDay(activity[period.calendar.startOfDay(for: selected)] ?? .init())
-                    .id(selected).transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 10)))
+                if expandedDay {
+                    calendarDay(activity[period.calendar.startOfDay(for: selected)] ?? .init())
+                        .id(selected).transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 10)))
+                }
                 calendarSchedules
                 upcomingCard
             }
@@ -909,6 +975,10 @@ struct RootView: View {
                 metric("Upcoming", totals.upcoming, theme.negative)
                 metric("Upcoming income", totals.upcomingIncome, theme.positive)
             }
+            let accountBook = book
+            let cashValue = accountBook.accounts.contains(where: \.cash) ? accountBook.total(cashOnly: true) : totals.net
+            balanceStrip([(cashValue, cashValue < 0 ? theme.negative : theme.positive),
+                          (totals.upcoming, theme.negative.opacity(0.45)), (totals.upcomingIncome, theme.positive.opacity(0.5))])
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 3), count: 7), spacing: 5) {
                 ForEach(0..<7) { offset in
                     Text(weekdays[(offset + 1) % 7]).font(.caption2.weight(.semibold))
@@ -1075,7 +1145,12 @@ struct RootView: View {
         let active = calendar.isDate(day, inSameDayAs: selected)
         let today = calendar.isDateInToday(day)
         let net = activity.recordedNet + activity.scheduledNet
-        return Button { withAnimation(motion) { selectedDay = day } } label: {
+        return Button {
+            withAnimation(motion) {
+                expandedDay = !active || !expandedDay
+                selectedDay = day
+            }
+        } label: {
             VStack(spacing: 2) {
                 Text(day.formatted(.dateTime.day())).font(.caption.weight(today ? .heavy : .semibold))
                     .foregroundStyle(today ? theme.gold : theme.ink)
@@ -1100,7 +1175,7 @@ struct RootView: View {
                     RoundedRectangle(cornerRadius: 8).fill(theme.gold.opacity(0.2))
                         .transition(.scale(scale: 0.8).combined(with: .opacity))
                 } else {
-                    RoundedRectangle(cornerRadius: 8).fill(active ? theme.gold.opacity(0.2) : theme.background)
+                    RoundedRectangle(cornerRadius: 8).fill(active ? theme.gold.opacity(0.2) : activity.isEmpty ? Color.clear : (net < 0 ? theme.negative : theme.positive).opacity(0.12))
                 }
             }
             .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(active ? theme.gold : .clear) }
@@ -1113,8 +1188,20 @@ struct RootView: View {
     }
 
     private var yearView: some View {
-        card {
-            Text("Recorded net by period").font(.headline).accessibilityAddTraits(.isHeader)
+        let calendar = period.calendar
+        let first = calendar.dateInterval(of: .year, for: month)?.start ?? month
+        let start = WorkspacePeriod(month: first, startDay: startDay).start
+        let end = calendar.date(byAdding: .year, value: 1, to: start) ?? start
+        let records = entries.filter { $0.date >= start && $0.date < end }
+        let income = records.filter { $0.kindRaw == "income" }.reduce(Int64(0)) { $0 + $1.cents }
+        let net = CalendarDayActivity(recorded: records).recordedNet
+        return card {
+            HStack {
+                metric("Spent", income - net, theme.negative)
+                metric("Income", income, theme.positive)
+                metric(net < 0 ? "Overspent" : "Net", abs(net), net < 0 ? theme.negative : theme.positive)
+            }
+            balanceStrip([(income - net, theme.negative), (income, theme.positive)])
             ForEach(1...12, id: \.self) { index in
                 let calendar = period.calendar
                 if let date = calendar.date(from: DateComponents(year: calendar.component(.year, from: month), month: index, day: 1)) {
@@ -1164,7 +1251,7 @@ struct RootView: View {
         let end = points.last?.value ?? 0
         return VStack(alignment: .leading, spacing: 14) {
             card {
-                Text("Cash forecast").font(.headline)
+                Label("Cash forecast", systemImage: "banknote").font(.headline).frame(maxWidth: .infinity)
                 HStack(spacing: 5) {
                     metric(cash ? "Cash today" : "Recorded net", actual, actual < 0 ? theme.negative : theme.positive)
                     metric("End of period", end, end < 0 ? theme.negative : theme.positive)
@@ -1229,6 +1316,23 @@ struct RootView: View {
         }
     }
 
+    @ViewBuilder private var scheduledActivity: some View {
+        let today = Calendar.current.startOfDay(for: Date())
+        let matches = pending.filter {
+            search.isEmpty || $0.name.localizedStandardContains(search) || $0.category.localizedStandardContains(search)
+        }
+        let due = matches.filter { $0.date < today }
+        let later = matches.filter { $0.date >= today }
+        if !due.isEmpty {
+            Text("TO VALIDATE").font(.caption.bold()).foregroundStyle(theme.negative)
+            ForEach(due) { occurrenceRow($0) }
+        }
+        if !later.isEmpty {
+            Text("UPCOMING").font(.caption.bold()).foregroundStyle(theme.muted)
+            ForEach(later) { occurrenceRow($0) }
+        }
+    }
+
     private var activity: some View {
         let accounts = book
         let current = monthly
@@ -1237,6 +1341,8 @@ struct RootView: View {
         let filtered = current.filter { entry in
             (activityCategory.isEmpty || entry.value.filterCategories.contains(activityCategory)) &&
             (activityType.isEmpty || entry.kindRaw == activityType) &&
+            (accountFilter.isEmpty || entry.account == accountFilter) &&
+            (!refundsOnly || (entry.kindRaw == "expense" && entry.cents < 0)) &&
             (search.isEmpty || ([entry.merchant, entry.category, entry.notes ?? ""] + entry.value.filterCategories).contains { $0.localizedCaseInsensitiveContains(search) })
         }
         func total(_ kind: EntryKind) -> Int64 {
@@ -1244,23 +1350,41 @@ struct RootView: View {
         }
         return VStack(alignment: .leading, spacing: 14) {
             AccountCards(book: accounts, theme: theme) { accountAction = $0 }
-            if accounts.accounts.contains(where: { !$0.cash }) {
-                Text("Total cash includes Everyday and Credit accounts only.")
-                    .font(.caption).foregroundStyle(theme.muted)
-            }
             HStack {
-                quickAction("Expense", "minus", theme.negative) { openAdd(defaultDate) }
-                quickAction("Income", "plus", theme.positive) { openAdd(defaultDate, kind: .income) }
+                quickAction("Expense", "arrow.up.right", theme.negative) { openAdd(defaultDate) }
+                quickAction("Income", "arrow.down.left", theme.positive) { openAdd(defaultDate, kind: .income) }
                 quickAction("Transfer", "arrow.left.arrow.right", theme.gold) {
                     if accounts.accounts.count < 2 { message = "Add two accounts before transferring money." }
                     else { accountAction = .transfer }
                 }
             }
-            monthControl()
-            BudgetSegments("Activity", selection: $activityMode, options: [(false, "History"), (true, "Upcoming")])
-            if activityMode {
-                upcomingCard
-            } else {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Transactions").font(.title2.bold())
+                    Spacer()
+                    Button {
+                        withAnimation(motion) { searching.toggle() }
+                        if !searching { search = "" }
+                    } label: {
+                        Image(systemName: searching ? "xmark" : "magnifyingglass").frame(width: 44, height: 44)
+                            .background(theme.background, in: Circle())
+                    }.accessibilityLabel("Search transactions")
+                    Button { withAnimation(motion) { showActivityFilters.toggle() } } label: {
+                        Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44)
+                            .background(theme.background, in: Circle())
+                    }.accessibilityLabel("Filters and period")
+                }
+                if searching {
+                    TextField("Search transactions", text: $search).focused($searchFocused)
+                        .onAppear { searchFocused = true }
+                }
+                if activityType.isEmpty && activityCategory.isEmpty && accountFilter.isEmpty && !refundsOnly {
+                    scheduledActivity
+                } else {
+                    Button("Clear filters and show scheduled payments") {
+                        clearFilters()
+                    }
+                }
                 if !uncategorized.isEmpty {
                     Button { reviewingCategories = true } label: {
                         EditorPanel(theme: theme) {
@@ -1273,26 +1397,11 @@ struct RootView: View {
                         }
                     }.buttonStyle(BudgetPressStyle())
                 }
-                card {
-                    HStack {
-                        metric("Income", total(.income), theme.positive)
-                        metric("Expenses", total(.expense), theme.negative)
-                    }
-                    TextField("Search transactions", text: $search)
-                    HStack {
-                        BudgetChoice(title: "Type", selection: $activityType,
-                                     options: [("", "All types")] + EntryKind.allCases.map { ($0.rawValue, $0.title) },
-                                     icon: "arrow.up.arrow.down")
-                        BudgetChoice(title: "Category", selection: $activityCategory,
-                                     options: [("", "All categories")] + categories.map { ($0, $0) })
-                    }
-                    Button("Apple Pay & imports", systemImage: "square.and.arrow.down") { showWallet = true }
-                    Button("Reimbursements") { planningSection = .debts }
-                }
-                if activityCategory.isEmpty && activityType.isEmpty {
+
+                if activityCategory.isEmpty && activityType.isEmpty && accountFilter.isEmpty && !refundsOnly {
                     transferHistory(accounts)
                 }
-                heading("Transactions")
+                Text("RECORDED").font(.caption.bold()).foregroundStyle(theme.muted)
                 if filtered.isEmpty { card { Text("No transactions").foregroundStyle(theme.muted) } }
                 else {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -1312,6 +1421,28 @@ struct RootView: View {
                     }
                     .padding(14).background(theme.surface, in: RoundedRectangle(cornerRadius: 20))
                 }
+                Button("Apple Pay & imports", systemImage: "square.and.arrow.down") { showWallet = true }
+                Button("Reimbursements") { planningSection = .debts }
+            }.padding(16).background(theme.surface, in: RoundedRectangle(cornerRadius: 28))
+        }
+        .sheet(isPresented: $showActivityFilters) {
+            EditorPage(title: "Filters", theme: theme, close: { showActivityFilters = false },
+                       actionTitle: "Show \(filtered.count) transactions", action: { showActivityFilters = false }) {
+                monthControl()
+                HStack {
+                    metric("Income", total(.income), theme.positive)
+                    metric("Expenses", total(.expense), theme.negative)
+                }
+                Text("Type").font(.headline)
+                EditorChoices(options: [("", "All")] + EntryKind.allCases.map { ($0.rawValue, $0.title) },
+                              selection: $activityType, theme: theme)
+                BudgetChoice(title: "Account", selection: $accountFilter,
+                             options: [("", "All accounts")] + accounts.accounts.map { ($0.id, $0.name) },
+                             icon: "building.columns")
+                BudgetSegments("Status", selection: $refundsOnly, options: [(false, "All"), (true, "Refunded")])
+                BudgetChoice(title: "Category", selection: $activityCategory,
+                             options: [("", "All categories")] + categories.map { ($0, $0) })
+                Button("Clear all", action: clearFilters).frame(maxWidth: .infinity)
             }
         }
         .sheet(isPresented: $reviewingCategories) {
@@ -1337,25 +1468,73 @@ struct RootView: View {
         }
     }
 
+    @State private var statsSelection: Date?
+
+    private var statsStart: Date {
+        let cal = period.calendar
+        switch statsRange {
+        case "7 days":
+            let weekday = cal.component(.weekday, from: statsAnchor)
+            return cal.date(byAdding: .day, value: -((weekday + 5) % 7), to: cal.startOfDay(for: statsAnchor)) ?? statsAnchor
+        case "1Y": return cal.dateInterval(of: .year, for: statsAnchor)?.start ?? statsAnchor
+        case "All": return min(entries.last?.date ?? Date(), Date())
+        default: return period.start
+        }
+    }
+
+    private var statsEnd: Date {
+        let cal = period.calendar
+        switch statsRange {
+        case "7 days": return cal.date(byAdding: .day, value: 7, to: statsStart) ?? statsStart
+        case "1Y": return cal.date(byAdding: .year, value: 1, to: statsStart) ?? statsStart
+        case "All": return cal.date(byAdding: .day, value: 1, to: max(entries.first?.date ?? Date(), Date())) ?? Date()
+        default: return period.end
+        }
+    }
+
+    private func shiftStats(_ direction: Int) {
+        if statsRange == "1M" { shift(direction) }
+        else if statsRange != "All" {
+            let unit: Calendar.Component = statsRange == "1Y" ? .year : .weekOfYear
+            statsAnchor = period.calendar.date(byAdding: unit, value: direction, to: statsAnchor) ?? statsAnchor
+        }
+        statsSelection = nil
+    }
+
+    private var statsNavigation: some View {
+        let last = statsEnd.addingTimeInterval(-1)
+        return HStack {
+            if statsRange != "All" {
+                Button { shiftStats(-1) } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Previous period")
+            }
+            Group {
+                switch statsRange {
+                case "7 days": Text((statsStart..<last).formatted(.interval.day().month(.abbreviated)))
+                case "1Y": Text(statsAnchor.formatted(.dateTime.year()))
+                case "All": Text("All time")
+                default: Text(month.formatted(.dateTime.month(.abbreviated).year()))
+                }
+            }.font(.title3.bold()).frame(maxWidth: .infinity)
+            if statsRange != "All" {
+                Button { shiftStats(1) } label: { Image(systemName: "chevron.right") }.accessibilityLabel("Next period")
+            }
+        }.buttonStyle(BudgetPressStyle()).contentShape(Rectangle())
+            .simultaneousGesture(swipe { shiftStats($0) })
+            .onChange(of: statsRange) { _, _ in statsSelection = nil }
+            .onChange(of: statsIncome) { _, _ in statsSelection = nil }
+    }
+
     private var stats: some View {
         let calendar = period.calendar
-        let end = period.end
-        let weekEnd = period.contains(Date()) ? calendar.startOfDay(for: Date()).addingTimeInterval(1) : end.addingTimeInterval(-1)
-        let lastDay = calendar.startOfDay(for: weekEnd)
-        let weekStart = calendar.date(byAdding: .day, value: -6, to: lastDay) ?? lastDay
-        let yearStart = calendar.date(byAdding: .year, value: -1, to: end) ?? period.start
+        let start = statsStart
+        let end = statsEnd
         let spending = entries.filter { entry in
             guard entry.kindRaw == (statsIncome ? "income" : "expense") else { return false }
-            switch statsRange {
-            case "7 days": return entry.date >= weekStart && calendar.startOfDay(for: entry.date) <= lastDay
-            case "1Y": return entry.date >= yearStart && entry.date < end
-            case "All": return true
-            default: return period.contains(entry.date)
-            }
+            return entry.date >= start && entry.date < end
         }
         let unit: Calendar.Component = statsRange == "1Y" || statsRange == "All" ? .month : .day
         let buckets = Dictionary(grouping: spending) { calendar.dateInterval(of: unit, for: $0.date)?.start ?? $0.date }
-        let dates = statsRange == "7 days" ? (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: weekStart) }
+        let dates = statsRange == "7 days" ? (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
             : statsRange == "1M" ? period.days : buckets.keys.sorted()
         let bars = dates.map { day in
             ForecastPoint(date: day, value: (buckets[day] ?? []).reduce(Int64(0)) { $0 + $1.cents })
@@ -1371,13 +1550,35 @@ struct RootView: View {
         let merchants = Dictionary(grouping: spending, by: \.merchant).map {
             CategoryTotal(name: $0.key, cents: $0.value.reduce(0) { $0 + $1.cents })
         }.sorted { $0.cents > $1.cents }
+        let sum = spending.reduce(Int64(0)) { $0 + $1.cents }
+        let days = max(1, calendar.dateComponents([.day], from: calendar.startOfDay(for: start), to: calendar.startOfDay(for: end)).day ?? 1)
+        let average = Int64((Double(sum) / Double(days)).rounded())
         return VStack(alignment: .leading, spacing: 14) {
-            BudgetSegments("Measure", selection: $statsIncome, options: [(false, "Expenses"), (true, "Income")])
-            BudgetSegments("Range", selection: $statsRange, options: ["7 days", "1M", "1Y", "All"].map { ($0, $0) })
             card {
-                heading(statsIncome ? "Recorded income" : "Net spending", spending.reduce(0) { $0 + $1.cents })
-                BudgetBars(points: bars, title: statsIncome ? "Income" : "Expenses", unit: unit,
-                           theme: theme, income: statsIncome)
+                BudgetSegments("Measure", selection: $statsIncome, options: [(false, "Expense"), (true, "Income")])
+                HStack {
+                    Text(Money.format(sum)).font(.title.bold()).minimumScaleFactor(0.6).lineLimit(1)
+                    Spacer()
+                    VStack(alignment: .trailing) {
+                        Text(Money.format(average)).font(.headline.bold())
+                        Text("average / day").font(.caption).foregroundStyle(theme.muted)
+                    }
+                }.foregroundStyle(statsIncome ? theme.positive : theme.negative)
+                if spending.isEmpty {
+                    ContentUnavailableView(statsIncome ? "No income this period" : "No expenses this period",
+                                           systemImage: "chart.bar")
+                } else {
+                    BudgetBars(points: bars, title: statsIncome ? "Income" : "Expenses", unit: unit,
+                               theme: theme, income: statsIncome, onSelect: { statsSelection = $0 })
+                        .id(statsRange + String(statsIncome) + FinanceBackup.dateKey(start))
+                }
+            }
+            if let date = statsSelection, let items = buckets[date] {
+                card {
+                    ForEach(items) { entry in
+                        Button { editEntry = entry } label: { EntryRow(entry: entry) }
+                    }
+                }
             }
             heading("By category")
             card {

@@ -146,25 +146,60 @@ struct PlanningView: View {
         } message: { Text(error ?? "") }
     }
 
+    @State private var goalDetails = false
+
+    private func goalCover(_ row: [String: Any]) -> some View {
+        let target = FinanceBackup.number(row["target"]) ?? 0
+        let monthly = FinanceBackup.number(row["monthly"]) ?? 0
+        let linked = row["nativeNetWorth"] as? Bool == true
+        let saved = linked ? Double(netWorth ?? 0) / 100 : FinanceBackup.number(row["balance"]) ?? 0
+        let fraction = target > 0 ? min(1, max(0, saved / target)) : 0
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(row[section.titleKey] as? String ?? "Savings goal").font(.title.bold())
+            Text("Goal of " + euro(target)).font(.subheadline)
+            Spacer(minLength: 130)
+            if goalDetails {
+                if saved >= target && target > 0 {
+                    Text("Goal reached").font(.headline)
+                } else if monthly > 0, let months = Int(exactly: ceil((target - saved) / monthly)),
+                          months > 0, months <= 1200,
+                          let date = Calendar.current.date(byAdding: .month, value: months, to: Date()) {
+                    Text("At \(euro(monthly))/month, you'll reach your goal in \(date.formatted(.dateTime.month(.wide).year())).")
+                        .font(.subheadline.bold()).padding(10).background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+                } else {
+                    Text(euro(max(0, target - saved)) + " remaining").font(.headline)
+                }
+            }
+            Text(euro(saved)).font(.largeTitle.bold()).minimumScaleFactor(0.65)
+            Text(linked ? "saved so far · Net worth" : "saved so far").font(.subheadline)
+            HStack {
+                ProgressView(value: fraction).tint(Color(hex: 0xE9CE84))
+                Text(fraction.formatted(.percent.precision(.fractionLength(0)))).font(.caption.bold())
+            }
+        }.padding(18).frame(maxWidth: .infinity, minHeight: 365, alignment: .leading)
+            .foregroundStyle(.white).background(MoneyArtwork()).clipShape(RoundedRectangle(cornerRadius: 22))
+    }
+
     private var goalCards: some View {
         let theme = WorkspaceTheme.named(projectionTheme)
         return VStack(spacing: 14) {
+            if section == .goals && !rows.isEmpty {
+                Toggle("Details", isOn: $goalDetails).frame(maxWidth: 130).frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            if section == .loans && rows.isEmpty {
+                ContentUnavailableView("A loan to pay off?", systemImage: "building.columns",
+                                       description: Text("Track what you still owe and when you'll be debt free."))
+                    .frame(minHeight: 270)
+            }
             ForEach(rows.indices, id: \.self) { index in
                 Button { draft = Draft(row: rows[index], index: index) } label: {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Image(systemName: section == .loans ? "building.columns.fill" : "mountain.2.fill")
-                                .font(.title).foregroundStyle(theme.gold)
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(theme.muted)
+                    if section == .goals { goalCover(rows[index]) }
+                    else {
+                        EditorPanel(theme: theme) {
+                            Text(rows[index][section.titleKey] as? String ?? section.rawValue).font(.title2.bold())
+                            summary(rows[index])
                         }
-                        Text(rows[index][section.titleKey] as? String ?? section.rawValue).font(.title2.bold())
-                        summary(rows[index])
                     }
-                    .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(LinearGradient(colors: [theme.gold.opacity(0.14), theme.surface],
-                                               startPoint: .topLeading, endPoint: .bottomTrailing),
-                                in: RoundedRectangle(cornerRadius: 24))
                 }.buttonStyle(BudgetPressStyle())
             }
             Button {
@@ -392,6 +427,31 @@ enum AccountAction: Identifiable {
     }
 }
 
+private struct MoneyArtwork: View {
+    var body: some View {
+        GeometryReader { area in
+            let width = area.size.width
+            ZStack {
+                Color(hex: 0x23453C)
+                ForEach(0..<12) { index in
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(palette[index % palette.count].gradient)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 4).stroke(.white.opacity(0.5), lineWidth: 1).padding(5)
+                            Image(systemName: "eurosign.circle").resizable().scaledToFit()
+                                .padding(14).foregroundStyle(.white.opacity(0.42))
+                        }
+                        .frame(width: width * 0.92, height: width * 0.4)
+                        .rotationEffect(.degrees(Double(index) * 12 - 72), anchor: .bottomLeading)
+                        .offset(x: -width * 0.15, y: width * 0.18)
+                }
+                LinearGradient(colors: [.black.opacity(0.65), .clear, .black.opacity(0.82)],
+                               startPoint: .top, endPoint: .bottom)
+            }.frame(width: area.size.width, height: area.size.height).clipped()
+        }.allowsHitTesting(false)
+    }
+}
+
 struct AccountCards: View {
     let book: AccountBook
     let theme: WorkspaceTheme
@@ -402,20 +462,23 @@ struct AccountCards: View {
         LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 10) {
             ForEach(book.accounts) { account in
                 Button { open(.edit(account)) } label: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label(account.type, systemImage: account.cash ? "creditcard.fill" : "building.columns.fill")
-                            .font(.caption.bold()).foregroundStyle(theme.gold)
-                        Text(account.name).font(.subheadline).lineLimit(1)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(account.name).font(.subheadline.bold()).lineLimit(1)
+                        Spacer(minLength: 16)
                         Text(Money.format(book.balance(account, through: today)))
                             .font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
-                    }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 20))
+                    }.padding(12).frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
+                        .foregroundStyle(.white).background(MoneyArtwork())
+                        .clipShape(RoundedRectangle(cornerRadius: 13))
                 }.buttonStyle(BudgetPressStyle())
             }
             Button { open(.add) } label: {
-                Label("Add account", systemImage: "plus.circle")
-                    .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 94)
-                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(theme.gold.opacity(0.6), style: StrokeStyle(dash: [5])))
+                VStack(spacing: 8) {
+                    Image(systemName: "plus").font(.headline).frame(width: 36, height: 36)
+                        .background(theme.surface, in: Circle()).foregroundStyle(theme.gold)
+                    Text("Add an account").font(.caption)
+                }.frame(maxWidth: .infinity, minHeight: 96)
+                    .background(theme.border.opacity(0.6), in: RoundedRectangle(cornerRadius: 13))
             }
         }
     }
@@ -424,8 +487,8 @@ struct AccountCards: View {
 struct WealthPage: View {
     let book: AccountBook
     let theme: WorkspaceTheme
+    @Binding var range: String
     let open: (AccountAction) -> Void
-    @State private var range = "1M"
     @State private var grouped = true
     @State private var selected: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -453,8 +516,11 @@ struct WealthPage: View {
         let points = book.history(since: start)
         VStack(alignment: .leading, spacing: 16) {
             EditorPanel(theme: theme) {
-                BudgetSegments("Period", selection: $range, options: ["1M", "YTD", "1Y", "All"].map { ($0, $0) })
-                    .onChange(of: range) { _, _ in selected = nil }
+                let change = book.total() - (points.first?.cents ?? 0)
+                Text("Net worth over time").font(.subheadline).onChange(of: range) { _, _ in selected = nil }
+                Text((change > 0 ? "+" : "") + Money.format(change)).font(.title2.bold())
+                Text("Since " + start.formatted(date: .abbreviated, time: .omitted))
+                    .font(.caption).foregroundStyle(theme.muted)
                 if book.accounts.isEmpty {
                     ContentUnavailableView("Track your net worth", systemImage: "chart.line.uptrend.xyaxis",
                                            description: Text("Add a balance to start your chart."))
@@ -466,11 +532,11 @@ struct WealthPage: View {
                     Chart {
                         ForEach(points, id: \.date) { point in
                             AreaMark(x: .value("Date", point.date), y: .value("Balance", point.cents))
-                                .interpolationMethod(.stepEnd)
-                                .foregroundStyle(LinearGradient(colors: [theme.gold.opacity(0.25), .clear],
+                                .interpolationMethod(.monotone)
+                                .foregroundStyle(LinearGradient(colors: [theme.positive.opacity(0.25), .clear],
                                                                  startPoint: .top, endPoint: .bottom))
                             LineMark(x: .value("Date", point.date), y: .value("Balance", point.cents))
-                                .interpolationMethod(.stepEnd).foregroundStyle(theme.gold)
+                                .interpolationMethod(.monotone).foregroundStyle(theme.positive)
                         }
                         if let selected { RuleMark(x: .value("Date", selected)).foregroundStyle(theme.muted) }
                     }
@@ -478,21 +544,29 @@ struct WealthPage: View {
                     .animation(reduceMotion ? nil : .smooth, value: range)
                 }
             }
+            if !book.accounts.isEmpty {
+                HStack {
+                    Text("Allocation").font(.headline)
+                    Spacer()
+                    BudgetSegments("Allocation", selection: $grouped, options: [(true, "Category"), (false, "Account")])
+                        .frame(maxWidth: 210)
+                }
+                let parts = allocation
+                let total = parts.reduce(0.0) { $0 + abs(Double($1.cents)) }
+                VStack(spacing: 2) {
+                    ForEach(parts) { part in
+                        let share = total > 0 ? abs(Double(part.cents)) / total : 0
+                        VStack {
+                            Text(Money.format(part.cents)).font(.headline.bold())
+                            Text(part.name + " · " + share.formatted(.percent.precision(.fractionLength(0)))).font(.caption)
+                        }.foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: max(56, 215 * share))
+                            .background((part.cents < 0 ? theme.negative : Color(hex: 0x537F8C)).gradient)
+                    }
+                }.clipShape(RoundedRectangle(cornerRadius: 14))
+            }
             Text("Accounts").font(.title3.bold())
             AccountCards(book: book, theme: theme, open: open)
-            if !book.accounts.isEmpty {
-                EditorPanel(theme: theme) {
-                    Text("Allocation").font(.headline)
-                    BudgetSegments("Allocation", selection: $grouped, options: [(true, "By group"), (false, "By account")])
-                    let parts = allocation
-                    let largest = parts.map { abs($0.cents) }.max() ?? 0
-                    ForEach(parts) { part in
-                        LabeledContent(part.name, value: Money.format(part.cents))
-                        ProgressView(value: Double(abs(part.cents)), total: Double(max(1, largest)))
-                            .tint(part.cents < 0 ? theme.negative : theme.gold)
-                    }
-                }
-            }
         }
     }
 }
@@ -513,24 +587,86 @@ struct AccountSheet: View {
     @State private var to = ""
     @State private var error: String?
 
+    @State private var step = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var adding: Bool { action.id == "add" }
+    private var title: String {
+        if adding { return ["Account name", "What type of account?", "Account balance?"][step] }
+        return action.id == "transfer" ? "Transfer" : "Edit account"
+    }
+
+    private func move(_ delta: Int) {
+        error = nil
+        withAnimation(reduceMotion ? nil : .snappy) { step = min(2, max(0, step + delta)) }
+    }
+
+    private func next() {
+        guard adding && step < 2 else { save(); return }
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            error = "Enter an account name."
+            return
+        }
+        move(1)
+    }
+
+    private var types: some View {
+        let names = ["Everyday", "Credit", "Savings", "Investments", "Property", "Loan"]
+        let icons = ["banknote", "creditcard", "banknote.fill", "chart.line.uptrend.xyaxis", "house", "building.columns"]
+        return LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 12) {
+            ForEach(names.indices, id: \.self) { index in
+                let selected = names[index] == type
+                Button { type = names[index] } label: {
+                    VStack(spacing: 12) {
+                        Image(systemName: icons[index]).font(.title2).frame(width: 50, height: 50)
+                            .background(.white.opacity(0.2), in: RoundedRectangle(cornerRadius: 14))
+                        Text(names[index]).font(.subheadline.bold())
+                    }.frame(maxWidth: .infinity, minHeight: 118)
+                        .foregroundStyle(selected ? Color.white : theme.ink)
+                        .background(selected ? Color(hex: 0x547F8D) : theme.surface, in: RoundedRectangle(cornerRadius: 20))
+                }.accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+    }
+
     var body: some View {
-        EditorPage(title: action.id == "transfer" ? "Transfer" : action.id == "add" ? "Add account" : "Edit account", theme: theme,
-                   close: { dismiss() }, actionTitle: "Save", action: save) {
-            EditorPanel(theme: theme) {
-                if case .transfer = action {
+        EditorPage(title: title, theme: theme, progress: adding ? (step + 1, 3) : nil,
+                   back: step > 0 ? { move(-1) } : nil, close: { dismiss() },
+                   actionTitle: adding && step < 2 ? "Continue" : "Save", action: next) {
+            if case .transfer = action {
+                EditorPanel(theme: theme) {
                     let accounts = book.accounts.map { ($0.id, $0.name) }
                     BudgetChoice(title: "From", selection: $from, options: accounts, icon: "arrow.up.right")
                     BudgetChoice(title: "To", selection: $to, options: accounts, icon: "arrow.down.left")
                     BudgetDateField(title: "Date", selection: $date, latest: Date())
-                } else {
-                    TextField("Account name", text: $name)
-                    let groups = ["Everyday", "Credit", "Savings", "Investments", "Property", "Loan"]
-                    BudgetChoice(title: "Group", selection: $type, options: groups.map { ($0, $0) }, icon: "square.grid.2x2")
-                    BudgetDateField(title: "Opening month", selection: $date, monthOnly: true)
-                    Text("Enter your balance at the beginning of the month. Use a minus sign for debt.")
-                        .font(.footnote).foregroundStyle(theme.muted)
+                    TextField("Amount (€)", text: $amount).keyboardType(.decimalPad).font(.title2)
                 }
-                TextField("Amount (€)", text: $amount).keyboardType(.numbersAndPunctuation).font(.title2)
+            } else {
+                if !adding || step == 0 {
+                    TextField("Account name", text: $name)
+                    if adding {
+                        ForEach(["Cash", "Checking", "Joint Account", "Savings", "Emergency Fund", "Investments"], id: \.self) { suggestion in
+                            Button {
+                                name = suggestion
+                                type = ["Savings", "Emergency Fund"].contains(suggestion) ? "Savings" :
+                                    suggestion == "Investments" ? "Investments" : "Everyday"
+                                next()
+                            } label: {
+                                BudgetLinkLabel(title: suggestion, icon: "wallet.bifold")
+                            }
+                        }
+                    }
+                }
+                if !adding || step == 1 { types }
+                if !adding || step == 2 {
+                    EditorPanel(theme: theme) {
+                        TextField("0 €", text: $amount).keyboardType(.numbersAndPunctuation)
+                            .font(.largeTitle.bold()).multilineTextAlignment(.center).foregroundStyle(theme.gold)
+                        BudgetDateField(title: "Opening month", selection: $date, monthOnly: true)
+                        Text("Enter the balance at the beginning of the month. Use a minus sign for debt.")
+                            .font(.footnote).foregroundStyle(theme.muted)
+                    }
+                }
             }
             if let error { Text(error).foregroundStyle(theme.negative) }
         }.onAppear {
