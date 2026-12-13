@@ -82,7 +82,17 @@ Observed in Kakeibo on the emulator with a test ledger. These are reference beha
 - Buttons use rectangular hit regions and at least 44 points of height. Seven-column grids use the available column width to avoid overlapping neighbors. Tab targets cover their entire column. Text entry includes the padded area. Activity repeat and schedule pause, resume and delete are visible actions.
 - Verify edge taps and scrolling with one hand on iPhone. Exercise the month and year grids, transfer date limit, large text, VoiceOver, merchant rule ordering and keyboard dismissal. The layout follows the reference walkthrough. Pixel-level and on-device parity remain unverified.
 
-## December 13 live emulator comparison
+## December 13 launch investigation and interaction updates
+
+The previous walkthrough IPA was reported to close immediately on a physical iPhone. The user then confirmed that deleting and reinstalling the same build restored launch. No matching device crash report was available. The cause remains unknown. Avoid deleting the installed app or replacing its private store. For an update, keep the original signing identity and installed bundle identifier. Capture the newest NativeBudget .ips report if it still closes.
+
+- Split the root presentation chain and tab content into smaller SwiftUI values. Package an optimized Release executable to remove the old dependency on preview and debug dylibs. Neither suspected cause is confirmed on the phone.
+- Wealth groups accounts by type with a preset add button. Descriptions and visibility use optional native fields in the existing account dictionaries. Hidden accounts stay in totals and Wealth. The graph switches between net worth and change. Wealth allocation and Stats use animated area tiles with a full list below.
+- Stats compares recorded income or expense against the full preceding week, budget month or year. Expense groups use split categories and include signed refunds. The map shows positive totals only in Stats. Projection adds an inflation adjustment, a dashed zero-return comparison and a two-percentage-point range.
+- Scheduled details can book a payment or income today using the original occurrence ID. The next scheduled date is unchanged. Month and day grids sit side by side where space permits. Optional expense details show trips matching the date and can append a trip’s existing notes filter.
+- Still open after this pass: verify launch over an existing installation, account edits, duplicate prevention after backup restore, narrow screens, large text, chart gestures and transition timing on iPhone. The reference uses photos, bank logos, a different loan editor, separate income and expense assumptions, and more direct pay-later, recurring and reimbursement flows. Introductory tips, setup and settings still differ. No exact visual or motion match has been verified. Apple Pay, semicolon CSV and the SwiftData schema are unchanged.
+
+## December 13 live emulator comparison (prior build)
 
 On the Groceries detail screen, €350 less €31.29 posted shows €318.71 before outstanding payments. NativeBudget also retains the after-schedule figure. The Android comparison used the signed-in emulator and the iOS source. It was not a side-by-side iPhone test. No new reference transactions or accounts were saved.
 

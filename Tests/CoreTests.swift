@@ -110,6 +110,15 @@ import Foundation
     static func main() throws {
         testLiveCashForecast()
         try testSavingMultipleAccounts()
+        let earlySalary = LedgerEntry(id: "pwa-recurring:salary/2027-01-01",
+                                      date: CSVImport.walletDate("2026-12-30")!,
+                                      merchant: "Salary", cents: 370000, category: "Income",
+                                      kind: .income, source: "recurring")
+        let earlyBackup = try FinanceBackup().exporting(entries: [earlySalary], exclusions: [], startDay: 1, theme: "Cream")
+        let restoredSalary = try FinanceBackup(data: earlyBackup.encoded()).manualLedger()
+        precondition(restoredSalary.count == 1 && restoredSalary[0].id == earlySalary.id)
+        precondition(FinanceBackup.dateKey(restoredSalary[0].date) == "2026-12-30")
+        print("PASS: early payment keeps the scheduled occurrence ID across a year boundary")
         testAccounts()
         testSpendingPlan()
         try testTrackingDirection()
