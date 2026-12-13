@@ -1,6 +1,7 @@
 import Foundation
 import SwiftData
 import WidgetKit
+import Security
 
 @Model final class StoredEntry {
     @Attribute(.unique) var id: String
@@ -105,22 +106,128 @@ import WidgetKit
     init(document: Data) { self.document = document }
 }
 
-enum BudgetStore {
-    static let group = "group.org.example.nativebudget"
-    private static let widgetStartDayKey = "widgetBudgetStartDay"
-
-    private static var sharedDefaults: UserDefaults? {
-        guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil else { return nil }
-        return UserDefaults(suiteName: group)
+enum WidgetBridge {
+    private struct Snapshot: Codable {
+        let id: UUID
+        let reports: [WidgetReport]
     }
 
-    static var widgetStartDay: Int { min(31, max(1, sharedDefaults?.integer(forKey: widgetStartDayKey) ?? 1)) }
+    static var directory: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BudgetStore.group)
+    }
 
-    static func synchronizeWidget(startDay: Int) {
-        guard let defaults = sharedDefaults else { return }
-        defaults.set(startDay, forKey: widgetStartDayKey)
+    private static func query(_ name: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "org.example.nativebudget.widget.v1",
+         kSecAttrAccount as String: name]
+    }
+
+    private static func read(_ name: String) -> Data? {
+        if let directory { return try? Data(contentsOf: directory.appendingPathComponent(name)) }
+        var request = query(name)
+        request[kSecReturnData as String] = true
+        var value: CFTypeRef?
+        guard SecItemCopyMatching(request as CFDictionary, &value) == errSecSuccess else { return nil }
+        return value as? Data
+    }
+
+    private static func write(_ data: Data, to name: String) throws {
+        if let directory {
+            try data.write(to: directory.appendingPathComponent(name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            return
+        }
+        // Use the first access group authorized by the final signature. No team ID in the IPA.
+        var request = query(name)
+        let attributes: [String: Any] = [kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        var result = SecItemUpdate(request as CFDictionary, attributes as CFDictionary)
+        if result == errSecItemNotFound {
+            request.merge(attributes) { _, new in new }
+            result = SecItemAdd(request as CFDictionary, nil)
+        }
+        guard result == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(result)) }
+    }
+
+    private static var snapshot: Snapshot? {
+        read("overview-v1").flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
+    }
+
+    static func publish(_ reports: [WidgetReport], force: Bool) throws {
+        guard force || snapshot?.reports != reports else { return }
+        let next = Snapshot(id: UUID(), reports: reports)
+        try write(JSONEncoder().encode(next), to: "overview-v1")
         WidgetCenter.shared.reloadTimelines(ofKind: "BudgetOverview")
     }
+
+    static func timeline(at now: Date) -> [WidgetReport] {
+        guard let value = snapshot, value.reports.contains(where: { $0.contains(now) }) else { return [] }
+        let receipt = Data(value.id.uuidString.utf8)
+        if read("receipt-v1") != receipt { try? write(receipt, to: "receipt-v1") }
+        return value.reports.filter { $0.end > now }
+    }
+
+    static var status: String {
+        let storage = directory == nil ? "Private device storage." : "Shared App Group storage."
+        if UserDefaults.standard.bool(forKey: "widgetPublishFailed") {
+            return storage + " Could not update totals. Unlock your phone and try again."
+        }
+        if let value = snapshot, value.reports.contains(where: { $0.contains(Date()) }),
+           read("receipt-v1") == Data(value.id.uuidString.utf8) {
+            return storage + " Widget confirmed receipt of the latest totals."
+        }
+        return storage + " Waiting for the widget to read totals. If signing prevents sharing, the widget still opens Tracking."
+    }
+}
+
+enum BudgetStore {
+    static let group = "group.org.example.nativebudget"
+    @MainActor static func occurrences(in window: WorkspacePeriod, entries: [StoredEntry], rules: [RecurringRule], preferences: WorkspacePreferences) -> [WorkspaceOccurrence] {
+        let cal = Calendar.current
+        let ids = Set(entries.map(\.id))
+        let key = MonthlyPlan.key(window.start)
+        let income = preferences.plannedIncome(key)
+        let salaryDay = preferences.salaryDay
+        return window.days.flatMap { date in
+            var list = rules.compactMap { $0.occurrence(on: date, calendar: cal) }
+            if let salaryDay, income > 0, SchedulePattern().occurs(on: date, day: salaryDay, calendar: cal) {
+                let id = "pwa-recurring:salary/" + FinanceBackup.dateKey(date)
+                list.append(.init(id: id, date: date, name: "Salary (planned)", category: "Income", kind: .income, cents: income))
+            }
+            return list.filter { !ids.contains($0.id) }
+        }
+    }
+
+    @MainActor static func refreshWidget(_ context: ModelContext, force: Bool = false) {
+        #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-ChartPreview") { return }
+        #endif
+        let defaults = UserDefaults.standard
+        do {
+            let startDay = defaults.integer(forKey: "workspaceStartDay")
+            let preferences = try defaults.data(forKey: "workspacePreferences.v1").map {
+                try JSONDecoder().decode(WorkspacePreferences.self, from: $0)
+            } ?? WorkspacePreferences()
+            let current = WorkspacePeriod.active(at: Date(), startDay: startDay)
+            let next = WorkspacePeriod(month: current.end, startDay: startDay)
+            let entries = try context.fetch(FetchDescriptor<StoredEntry>())
+            let rules = try context.fetch(FetchDescriptor<RecurringRule>())
+            let shared = WidgetBridge.directory != nil
+            let reports = [current, next].map { period in
+                let ledger = entries.filter { period.contains($0.date) }.map(\.value)
+                let key = MonthlyPlan.key(period.start)
+                let pending = occurrences(in: period, entries: entries, rules: rules, preferences: preferences)
+                let totals = WorkspaceTotals(entries: ledger, pending: pending, groups: preferences.groups,
+                    income: preferences.plannedIncome(key), key: key, allowance: preferences.allowance?.target(key))
+                return WidgetReport(period: period, totals: totals,
+                    categories: shared ? MonthSummary(entries: ledger, period: period).categories : [])
+            }
+            try WidgetBridge.publish(reports, force: force)
+            defaults.set(false, forKey: "widgetPublishFailed")
+        } catch {
+            defaults.set(true, forKey: "widgetPublishFailed")
+        }
+    }
+
     static func container(requireShared: Bool = false) throws -> ModelContainer {
         let files = FileManager.default
         let directory: URL
@@ -194,7 +301,7 @@ enum BudgetStore {
                 added += 1
             }
             if !newCSVRows.isEmpty { try storeBackup(document, into: context); try context.save() }
-            if added > 0 { WidgetCenter.shared.reloadAllTimelines() }
+            if added > 0 { BudgetStore.refreshWidget(context) }
             return ImportSummary(added: added, duplicates: incoming.count - added, skipped: parsed.skipped, repaired: parsed.repaired)
         } catch { context.rollback(); throw error }
     }
@@ -232,7 +339,7 @@ enum BudgetStore {
             }
             try storeBackup(restored, into: context)
             try context.save()
-            WidgetCenter.shared.reloadAllTimelines()
+            BudgetStore.refreshWidget(context)
             return restored
         } catch { context.rollback(); throw error }
     }
@@ -257,7 +364,7 @@ enum BudgetStore {
             }
             try storeBackup(document, into: context)
             try context.save()
-            WidgetCenter.shared.reloadAllTimelines()
+            BudgetStore.refreshWidget(context)
         } catch { context.rollback(); throw error }
     }
 
@@ -288,7 +395,7 @@ enum BudgetStore {
             }
             try storeBackup(document, into: context)
             try context.save()
-            WidgetCenter.shared.reloadAllTimelines()
+            BudgetStore.refreshWidget(context)
         } catch { context.rollback(); throw error }
     }
 
@@ -307,7 +414,7 @@ enum BudgetStore {
             try entry.apply(restored)
             try storeBackup(document, into: context)
             try context.save()
-            WidgetCenter.shared.reloadAllTimelines()
+            BudgetStore.refreshWidget(context)
         } catch { context.rollback(); throw error }
     }
 
@@ -323,7 +430,7 @@ enum BudgetStore {
     }
     @MainActor static func add(_ entry: LedgerEntry, into context: ModelContext) throws {
         context.insert(StoredEntry(entry)); do { try context.save() } catch { context.rollback(); throw error }
-        WidgetCenter.shared.reloadAllTimelines()
+        BudgetStore.refreshWidget(context)
     }
     @MainActor static func post(_ item: WorkspaceOccurrence, postedOn: Date, account: String? = nil, into context: ModelContext) throws {
         let id = item.id

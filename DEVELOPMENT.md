@@ -25,7 +25,7 @@ Observed in Kakeibo on the emulator with a test ledger. These are reference beha
 ## Architecture
 
 - `App/` contains the five SwiftUI tabs and native editors. `Shared/BudgetCore.swift`, `FinanceBackup.swift` and `SchedulePattern.swift` are Foundation-only and run in the CI test executable.
-- SwiftData keeps the ledger, exclusions, recurrence and source backup in the existing `Budget.store`. The app and payment intent use the App Group when available and fall back to private Application Support. The widget opens shared storage only. Do not change bundle, team or group identifiers during an install without testing migration.
+- SwiftData keeps the ledger, exclusions, recurrence and source backup in the existing `Budget.store`. The app and payment intent use the App Group when available and fall back to private Application Support. The widget reads a separate summary and never opens the ledger. Do not change bundle, team or group identifiers during an install without testing migration.
 - CSV import keeps signed source rows and occurrence-count IDs. Native edits stay on materialized entries. The original CSV is archived for reset and interoperable export. Legacy IDs are checked to keep old edits and exclusions from duplicating purchases.
 - JSON import merges ledger records without overwriting existing native transactions and loads the backup's planning and appearance settings. Export preserves PWA state fields and reflects native ledger, planning and schedule edits in the PWA envelope. Selected-file data is processed locally.
 
@@ -42,7 +42,7 @@ Observed in Kakeibo on the emulator with a test ledger. These are reference beha
 | Goals and stats | Goals, wishlist, reimbursements, loans, projections, trip date/tag tracking, category, merchant, weekly and monthly views | Match detailed PWA goal and reporting interactions. Sankey routes income through spending, saving and available branches to individual destinations. |
 | Appearance and icon | Original wallet art, asset metadata, theme settings, native haptics, ring and forecast interaction | Rendered SwiftUI comparison across orientations and Dynamic Type. |
 | Apple Pay | Preconfigured Record Budget Payment action, in-app setup for iOS 27 and earlier, optional card/date/ID, local EUR ledger with merchant rules, and CSV import. | Verify discovery in the Sideloadly build, the Wallet trigger on a real tap and card/amount values. A shareable iOS 27 automation template needs to be authored and exported from Shortcuts after the action is available. No deduplication across the two ingestion routes. FinanceKit requires an approved entitlement and eligible App Store distribution. |
-| Widgets | Home and Lock Screen widget uses current custom period with shared signing. | Check widget refresh on iPhone. Free-account private storage cannot be read by an extension. |
+| Widgets | Home and Lock Screen shortcuts open Tracking. Medium and large widgets also open Expense and Income. Totals require a shared App Group or Keychain access group. | Check the receipt under Settings → Storage after re-signing and adding the widget on iPhone. |
 | Wealth | Manual balances, transfers, account allocation and history, linked goals | Verify legacy balances and account assignments after backup restore. |
 
 ## Entry and category behavior
@@ -53,7 +53,7 @@ Observed in Kakeibo on the emulator with a test ledger. These are reference beha
 
 ## December 12 implementation
 
-- Tracking shows the spending amount left after net purchases and pending expenses. Without an expense plan, it uses expected income less savings commitments. The widget labels the posted balance as recorded net. Stats switches between expenses and income.
+- Tracking shows the spending amount left after net purchases and pending expenses. Without an expense plan, it uses expected income less savings commitments. The widget leads with Tracking and labels the separate posted balance as recorded net. Stats switches between expenses and income.
 - Budget has a monthly amounts sheet with optional starter groups and a live allocation preview. Blank fields preserve existing targets. Merchant suggestions prioritize rules and history, then use exact local examples for expenses. Activity filters and group subtotals respect split categories.
 - Calendar shows scheduled income, outflows and combined day net. Add a schedule directly from a day or group. The editor previews the next due date within a year and uses a day grid. Forecast marks today and warns about negative period net from zero.
 - Remaining work includes testing Dynamic Type, navigation, calendar selection, group defaults and schedule confirmation on an iPhone. Account-backed Wealth, transfers and goal integration remain outside this revision. No SwiftData model, backup format, Wallet Shortcut or semicolon CSV changes.
@@ -154,7 +154,16 @@ Retest transitions, chart touches, optional accounts, scheduled posting, narrow 
 
 Live cash forecast starts at assigned balances and includes outstanding occurrences from today forward. Overdue unconfirmed items stay in Activity and Tracking. With €88.71 cash on December 13, €11.29 daily and €3,700 income December 27, the first negative day is December 20 at −€1.61 and December 31 closes at €3,574.20. The account-free view retains the existing period net calculation.
 
+## December 14 widget sharing
+
+- The app publishes current and next period totals on launch, foreground, changes to planning preferences and ledger saves. The same occurrence logic excludes posted payments in Tracking and the widget. Both use the period containing today, even before a custom monthly start day.
+- Shared installs include the five leading categories in the App Group summary. Private installs write numeric totals and dates using a device-only Keychain item. No transactions, merchants, category names or backup documents enter that item. A UUID receipt tracks whether the reader saw this version. Refresh widget requests a new receipt. After both periods expire the widget offers shortcuts until the app publishes again.
+- The optional NativeBudget-widget IPA has ad hoc signatures with a placeholder Keychain prefix. The final signer needs to replace the prefix and authorize the same default Keychain group on both targets. The standard unsigned IPA remains available. Keep the app identifier, signing account and widget extension when updating. Do not delete the existing private store.
+- Outstanding device checks include signing with Sideloadly, receipt after a real timeline refresh, Home and Lock Screen links, and updating after a Shortcut purchase. The simulator checks the summary in the app process and cannot prove sharing between separately signed processes.
+
 ## Verification
+
+- [Widget sharing build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49176713895) passed all 14 core test groups and the Release app and extension build. Both IPA artifact digests and executables were verified. The optional IPA passed the matching Keychain entitlement check before re-signing. All seven simulator UI tests passed. The in-app summary matched Tracking on launch and relaunch with 400 entries and at least 392 scheduled payments.
 
 - [App-wide interaction build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49169204651) passed all 13 core groups and 7 UI tests on iPhone 17. Verified the Release app and widget executables inside the unsigned IPA, and launch and relaunch with 400 transactions and at least 392 scheduled items. Reviewed 52 simulator captures covering 50 distinct states. The corrected monthly schedule header, month grid and day grid fit the screen. Wealth and Tracking were captured during transitions. The Swift build logs no longer show a concurrency warning for the card picker.
 

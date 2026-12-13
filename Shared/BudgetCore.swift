@@ -95,7 +95,7 @@ public enum Money {
         (Decimal(cents) / 100).formatted(.currency(code: "EUR"))
     }
 }
-public struct CategoryTotal: Identifiable, Equatable {
+public struct CategoryTotal: Identifiable, Equatable, Codable {
     public var name: String; public var cents: Int64
     public var id: String { name }
 }
@@ -459,6 +459,12 @@ public struct WorkspacePeriod {
         }
         start = anchor(first); end = anchor(next)
     }
+    static func active(at date: Date, startDay: Int, calendar: Calendar = .current) -> WorkspacePeriod {
+        let candidate = WorkspacePeriod(month: date, startDay: startDay, calendar: calendar)
+        if candidate.contains(date) { return candidate }
+        return WorkspacePeriod(month: calendar.date(byAdding: .month, value: -1, to: date)!,
+                               startDay: startDay, calendar: calendar)
+    }
     public var days: [Date] {
         var result: [Date] = []; var d = start
         while d < end { result.append(d); d = calendar.date(byAdding: .day, value: 1, to: d)! }
@@ -466,6 +472,25 @@ public struct WorkspacePeriod {
     }
     public func contains(_ date: Date) -> Bool { date >= start && date < end }
 }
+// This is the entire widget payload. Private storage never exports category names.
+struct WidgetReport: Codable, Equatable {
+    let start, end: Date
+    let left, limit, spent, due, income, saved: Int64
+    let categories: [CategoryTotal]
+    init(period: WorkspacePeriod, totals: WorkspaceTotals, categories: [CategoryTotal] = []) {
+        start = period.start
+        end = period.end
+        left = totals.spendingLeft
+        limit = totals.spendingLimit
+        spent = totals.actualExpenses
+        due = totals.scheduledExpenses
+        income = totals.actualIncome
+        saved = totals.actualSavings
+        self.categories = Array(categories.prefix(5))
+    }
+    func contains(_ date: Date) -> Bool { start <= date && date < end }
+}
+
 public struct WorkspaceOccurrence: Identifiable {
     public var id: String
     public var date: Date

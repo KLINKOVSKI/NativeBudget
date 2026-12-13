@@ -20,6 +20,17 @@ import Foundation
         precondition(before.spendingLimit == 35000 && before.spendingLeft == 32371)
         precondition(after.spendingLeft == before.spendingLeft && after.scheduledExpenses == 0)
         precondition(after.plannedExpenses == 35000 && after.actualExpenses == 2629)
+        let cal = Calendar(identifier: .gregorian)
+        let march = cal.date(from: DateComponents(year: 2028, month: 3, day: 12))!
+        let period = WorkspacePeriod.active(at: march, startDay: 31, calendar: cal)
+        precondition(cal.component(.day, from: period.start) == 29 && period.contains(march))
+        let report = WidgetReport(period: period, totals: before)
+        let encoded = try! JSONEncoder().encode(report)
+        let decoded = try! JSONDecoder().decode(WidgetReport.self, from: encoded)
+        precondition(decoded == report && decoded.contains(period.start) && !decoded.contains(period.end))
+        precondition(decoded.left == 32371 && decoded.spent == 1500 && decoded.due == 1129)
+        precondition(decoded.income == 0 && !String(decoding: encoded, as: UTF8.self).contains("Groceries"))
+        print("PASS: private widget totals, refunds and budget rollover")
         let rest = WorkspaceGroup(name: "Other", kind: .expense, categories: ["Bills"],
                                   colorIndex: 2, targets: ["2026-12": 193214])
         let due = WorkspaceOccurrence(id: "bills", date: Date(), name: "Bills", category: "Bills",

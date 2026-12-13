@@ -304,6 +304,7 @@ struct RuleEditor: View {
                 context.insert(rule)
             }
             try context.save()
+            BudgetStore.refreshWidget(context)
             dismiss()
         } catch {
             context.rollback()
