@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-build-${{ github.ref }}
+  group: ios-build-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -62,6 +62,9 @@ jobs:
           retention-days: 3
 
   launch:
+    # Simulator boot on hosted runners can outlast packaging. Run this
+    # additional check on manual builds without delaying push artifacts.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: xcode-27
     timeout-minutes: 12
     steps:

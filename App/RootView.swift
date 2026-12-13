@@ -477,7 +477,7 @@ struct RootView: View {
             VStack(spacing: 0) {
                 if tab == 2 { budgetControls.padding(.bottom, 10).background(theme.deep) }
                 ZStack(alignment: .top) {
-                    LazyVStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 16) {
                         switch tab {
                         case 4: WealthPage(book: book, theme: theme, range: $wealthRange) { accountAction = $0 }
                         case 0: AnyView(goals)
@@ -631,7 +631,8 @@ struct RootView: View {
         }.buttonStyle(BudgetPressStyle())
     }
     private var bottomNav: some View {
-        HStack(spacing: 0) {
+        let scheduled = pending
+        return HStack(spacing: 0) {
             ForEach([4, 0, 1, 2, 3], id: \.self) { index in
                 let selected = tab == index
                 Button {
@@ -642,9 +643,9 @@ struct RootView: View {
                             .font(.system(size: 20, weight: selected ? .semibold : .regular))
                             .frame(width: 50, height: 30)
                             .overlay(alignment: .topTrailing) {
-                                if index == 1 && pending.contains(where: { $0.date < Calendar.current.startOfDay(for: Date()) }) {
+                                if index == 1 && scheduled.contains(where: { $0.date < Calendar.current.startOfDay(for: Date()) }) {
                                     Circle().fill(theme.negative).frame(width: 8, height: 8)
-                                } else if index == 2 && !pending.isEmpty {
+                                } else if index == 2 && !scheduled.isEmpty {
                                     Circle().fill(Color.orange).frame(width: 8, height: 8)
                                 }
                             }
@@ -653,7 +654,7 @@ struct RootView: View {
                             .font(.caption.weight(selected ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.7)
                     }.foregroundStyle(selected ? theme.gold : theme.muted)
                         .frame(maxWidth: .infinity, minHeight: 58).contentShape(Rectangle())
-                }.buttonStyle(BudgetPressStyle()).accessibilityAddTraits(selected ? .isSelected : [])
+                }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
         .padding(.horizontal, 4).padding(.vertical, 2)
@@ -1449,17 +1450,9 @@ struct RootView: View {
                 else {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(filtered) { entry in
-                            HStack(spacing: 0) {
-                                Button { editEntry = entry } label: {
-                                    EntryRow(entry: entry, filter: activityCategory)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }.buttonStyle(BudgetPressStyle())
-                                Button { repeatEntry = entry.value } label: {
-                                    Image(systemName: "arrow.clockwise").foregroundStyle(theme.gold)
-                                        .frame(width: 46, height: 50)
-                                }.accessibilityLabel("Repeat transaction")
-                            }
-                            Divider()
+                            ActivityTransactionRow(entry: entry, filter: activityCategory, tint: theme.gold,
+                                                   edit: { editEntry = entry },
+                                                   repeatPayment: { repeatEntry = entry.value })
                         }
                     }
                     .padding(14).background(theme.surface, in: RoundedRectangle(cornerRadius: 20))
@@ -2297,6 +2290,32 @@ private struct WorkspaceFlow: View {
         else { HStack(spacing:4) { VStack(alignment:.leading,spacing:4) { Text(source).font(.caption2.weight(.semibold)); Text(Money.format(income)).font(.caption2.weight(.bold)); if parts.reduce(Int64(0),{$0+$1.value}) > income { Text("Funding gap").font(.caption2).foregroundStyle(theme.negative); Text(Money.format(parts.reduce(Int64(0),{$0+$1.value})-income)).font(.caption2.weight(.bold)).foregroundStyle(theme.negative) } }.frame(width:70,alignment:.leading); Canvas { ctx,size in let total = max(Int64(1),parts.reduce(0){$0+$1.value}); let h = max(1,size.height-8); let rowHeight = size.height/CGFloat(parts.count); var offset:CGFloat = 4; for (index,part) in parts.enumerated() { let width = h*CGFloat(part.value)/CGFloat(total); let endY = rowHeight*(CGFloat(index)+0.5); let endWidth = min(width,rowHeight*0.7); var path=Path(); path.move(to:CGPoint(x:0,y:offset)); path.addCurve(to:CGPoint(x:size.width,y:endY-endWidth/2),control1:CGPoint(x:size.width*0.48,y:offset),control2:CGPoint(x:size.width*0.52,y:endY-endWidth/2)); path.addLine(to:CGPoint(x:size.width,y:endY+endWidth/2)); path.addCurve(to:CGPoint(x:0,y:offset+width),control1:CGPoint(x:size.width*0.52,y:endY+endWidth/2),control2:CGPoint(x:size.width*0.48,y:offset+width)); path.closeSubpath(); ctx.fill(path,with:.color(part.color.opacity(0.55))); offset += width } }.budgetReveal(.horizontal, trigger: source); VStack(spacing:0) { ForEach(parts) { part in VStack(alignment:.leading,spacing:2) { Text(part.name).font(.caption2).lineLimit(2); Text(Money.format(part.value)).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.5) }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading) } }.frame(width:100) } }
     }
 }
+// One concrete child per lazy-list element. Keep row actions outside
+// the workspace's animated button style and sheet presentation chain.
+private struct ActivityTransactionRow: View {
+    let entry: StoredEntry
+    let filter: String
+    let tint: Color
+    let edit: () -> Void
+    let repeatPayment: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: edit) {
+                EntryRow(entry: entry, filter: filter)
+                    .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            Button(action: repeatPayment) {
+                Image(systemName: "arrow.clockwise").foregroundStyle(tint)
+                    .frame(width: 46, height: 52).contentShape(Rectangle())
+            }.accessibilityLabel("Repeat transaction")
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .bottom) { Divider().allowsHitTesting(false) }
+    }
+}
+
 struct EntryRow: View {
     let entry: StoredEntry
     var filter = ""

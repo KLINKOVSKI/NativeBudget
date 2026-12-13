@@ -568,7 +568,8 @@ struct BudgetPressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        // Resolve the label once before applying the press effects to the container.
+        VStack(spacing: 0) { configuration.label }
             .frame(minWidth: minimumWidth, minHeight: 44)
             .contentShape(Rectangle())
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)

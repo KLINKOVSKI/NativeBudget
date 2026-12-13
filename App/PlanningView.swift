@@ -486,8 +486,8 @@ struct AccountCards: View {
                             .font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
                     }.padding(12).frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
                         .foregroundStyle(.white).background(MoneyArtwork())
-                        .clipShape(RoundedRectangle(cornerRadius: 13))
-                }.buttonStyle(BudgetPressStyle())
+                        .clipShape(RoundedRectangle(cornerRadius: 13)).contentShape(Rectangle())
+                }.buttonStyle(.plain)
             }
             Button { open(.add) } label: {
                 VStack(spacing: 8) {
@@ -496,7 +496,8 @@ struct AccountCards: View {
                     Text("Add an account").font(.caption)
                 }.frame(maxWidth: .infinity, minHeight: 96)
                     .background(theme.border.opacity(0.6), in: RoundedRectangle(cornerRadius: 13))
-            }
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain)
         }
     }
 }

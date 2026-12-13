@@ -351,8 +351,9 @@ struct ScheduledOccurrenceRow: View {
                 Text(signedAmount).font(.subheadline.bold()).foregroundStyle(color)
                     .padding(.horizontal, 9).padding(.vertical, 5).background(theme.surface, in: Capsule())
             }.padding(10).background(color.opacity(due ? 0.19 : 0.07), in: RoundedRectangle(cornerRadius: 14))
+                .contentShape(Rectangle())
         }
-        .buttonStyle(BudgetPressStyle())
+        .buttonStyle(.plain)
         .accessibilityHint("Opens scheduled payment details")
         .sheet(isPresented: $showingDetails, onDismiss: openScheduleEditor) { details }
         .sheet(item: $editingRule) { RuleEditor(existing: $0, categoryHistory: categoryHistory()) }
