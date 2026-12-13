@@ -39,13 +39,13 @@ struct MerchantRulesView: View {
                 }
                 Divider()
             }
-            Button("Add rule", systemImage: "plus") { rules.append(Rule()) }
+            BudgetAction("Add rule", "plus") { rules.append(Rule()) }
             if let error { Text(error).foregroundStyle(.red) }
         }
         .navigationTitle("Merchant rules")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Save", action: save).disabled(rules.contains { trimmed($0.pattern).isEmpty })
+                BudgetTool("Save", "checkmark", action: save).disabled(rules.contains { trimmed($0.pattern).isEmpty })
             }
         }
         .task {

@@ -46,7 +46,7 @@ struct BackupView: View {
                 }
             }
             .navigationTitle("Backups & export")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { BudgetTool("Done", "checkmark") { dismiss() } } }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
                 do {
                     let url = try result.get()

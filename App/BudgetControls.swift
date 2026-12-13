@@ -1,5 +1,63 @@
 import SwiftUI
 
+/// Secondary actions have one continuous hit target, even beside a text field.
+struct BudgetAction: View {
+    let title: String
+    let icon: String
+    let role: ButtonRole?
+    let action: () -> Void
+    @AppStorage("workspaceTheme") private var themeName = "Cream"
+
+    init(_ title: String, _ icon: String, role: ButtonRole? = nil, action: @escaping () -> Void) {
+        self.title = title
+        self.icon = icon
+        self.role = role
+        self.action = action
+    }
+
+    var body: some View {
+        let theme = WorkspaceTheme.named(themeName)
+        let tint = role == .destructive ? theme.negative : theme.gold
+        Button(role: role, action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: icon).foregroundStyle(tint).accessibilityHidden(true)
+                Text(title).foregroundStyle(role == .destructive ? theme.negative : theme.ink)
+                    .multilineTextAlignment(.center)
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
+            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(tint.opacity(0.24)).allowsHitTesting(false) }
+            .contentShape(Rectangle())
+        }.buttonStyle(BudgetPressStyle())
+    }
+}
+
+struct BudgetTool: View {
+    let title: String
+    let icon: String
+    let action: () -> Void
+    @AppStorage("workspaceTheme") private var themeName = "Cream"
+
+    init(_ title: String, _ icon: String, action: @escaping () -> Void) {
+        self.title = title
+        self.icon = icon
+        self.action = action
+    }
+
+    var body: some View {
+        let theme = WorkspaceTheme.named(themeName)
+        Button(action: action) {
+            Image(systemName: icon).font(.body.bold())
+                .foregroundStyle(icon == "xmark" ? theme.ink : Color.white)
+                .frame(width: 36, height: 36)
+                .background(icon == "xmark" ? theme.border : theme.deep, in: Circle())
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }.buttonStyle(BudgetPressStyle()).accessibilityLabel(title)
+    }
+}
+
 struct BudgetFieldStyle: TextFieldStyle {
     let theme: WorkspaceTheme
 
@@ -69,7 +127,9 @@ struct BudgetDisclosure: DisclosureGroupStyle {
                     Spacer(minLength: 6)
                     Image(systemName: "chevron.down").font(.caption.bold()).foregroundStyle(theme.gold)
                         .rotationEffect(.degrees(configuration.isExpanded ? 180 : 0))
-                }.frame(minHeight: 48).contentShape(Rectangle())
+                }.padding(.horizontal, 12).frame(minHeight: 48)
+                    .background(theme.gold.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+                    .contentShape(Rectangle())
             }.buttonStyle(BudgetPressStyle())
                 .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
             if configuration.isExpanded { configuration.content }
@@ -299,11 +359,12 @@ struct BudgetDateField: View {
                             } label: {
                                 Text(choosingMonth ? cursor.formatted(.dateTime.year()) : monthTitle)
                                     .font(.headline).frame(maxWidth: .infinity, minHeight: 48)
+                                    .background(theme.surface, in: Capsule()).contentShape(Rectangle())
                             }.disabled(monthOnly)
                             arrow(1)
                         }
                         if choosingMonth { months } else { days }
-                        Button(monthOnly ? "This month" : "Today") { choose(Date()) }
+                        BudgetAction(monthOnly ? "This month" : "Today", "calendar.circle") { choose(Date()) }
                             .foregroundStyle(theme.gold).font(.headline)
                     }.padding(.horizontal, 12).padding(.vertical, 20)
                 }.budgetInputs(theme).foregroundStyle(theme.ink)
@@ -388,7 +449,10 @@ struct BudgetLinkLabel: View {
             Text(title).font(.subheadline.bold()).foregroundStyle(theme.ink)
             Spacer(minLength: 4)
             Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(theme.muted)
-        }.frame(minHeight: 54).contentShape(Rectangle())
+        }.padding(.horizontal, 12).frame(minHeight: 56)
+            .background(theme.gold.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(theme.gold.opacity(0.18)).allowsHitTesting(false) }
+            .contentShape(Rectangle())
     }
 }
 

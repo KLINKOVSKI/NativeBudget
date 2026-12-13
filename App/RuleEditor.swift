@@ -388,7 +388,7 @@ private struct ScheduledOccurrenceRow: View {
             }.padding(10).background(color.opacity(due ? 0.19 : 0.07), in: RoundedRectangle(cornerRadius: 14))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BudgetPressStyle())
         .accessibilityHint("Opens scheduled payment details")
     }
 }
@@ -442,12 +442,7 @@ private struct ScheduledPaymentDetails: View {
                 }
                 if let rule {
                     LabeledContent("Frequency", value: rule.pattern.frequency.title)
-                    Button {
-                        editingRule = rule
-                    } label: {
-                        Label("Edit recurring schedule", systemImage: "calendar")
-                            .frame(minHeight: 44)
-                    }.buttonStyle(BudgetPressStyle()).foregroundStyle(theme.gold)
+                    BudgetAction("Edit recurring schedule", "calendar") { editingRule = rule }
                 }
             }
             if let error { Text(error).font(.subheadline).foregroundStyle(theme.negative) }
