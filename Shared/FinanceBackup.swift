@@ -636,6 +636,8 @@ struct AccountBook {
         let id: String
         let date: Date
         let route: String
+        let from: String
+        let to: String
         let cents: Int64
     }
     let accounts: [Account]
@@ -677,7 +679,7 @@ struct AccountBook {
             if let date = CSVImport.walletDate(day) {
                 let route = (names[from] ?? "Unknown") + " → " + (names[to] ?? "Unknown")
                 transfers.append(Transfer(id: row["id"] as? String ?? "legacy-\(transfers.count)",
-                                          date: date, route: route, cents: value))
+                                          date: date, route: route, from: from, to: to, cents: value))
             }
             if eligible(from, day) { movements[from, default: [:]][day, default: 0] -= value }
             if eligible(to, day) { movements[to, default: [:]][day, default: 0] += value }
