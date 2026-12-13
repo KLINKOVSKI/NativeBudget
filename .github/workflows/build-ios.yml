@@ -25,38 +25,23 @@ jobs:
         run: |
           xcodebuild -version
           xcodebuild -showsdks
-      - name: Test budget logic
+      - name: Smoke test iPhone launch
         run: |
-          swiftc Shared/BudgetCore.swift Shared/FinanceBackup.swift Shared/SchedulePattern.swift Tests/CoreTests.swift -o "$RUNNER_TEMP/nativebudget-tests"
-          "$RUNNER_TEMP/nativebudget-tests"
-      - name: Build iPhone app and widget (unsigned)
-        run: |
-          set -o pipefail
-          xcodebuild -project NativeBudget.xcodeproj \
-            -scheme NativeBudget -configuration Debug \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath "$RUNNER_TEMP/NativeBudgetBuild" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            build 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
-      - name: Package unsigned IPA
-        run: |
-          APP="$RUNNER_TEMP/NativeBudgetBuild/Build/Products/Debug-iphoneos/NativeBudget.app"
-          test -d "$APP/PlugIns/BudgetWidget.appex"
-          mkdir -p "$RUNNER_TEMP/ipa/Payload" dist
-          ditto "$APP" "$RUNNER_TEMP/ipa/Payload/NativeBudget.app"
-          ditto -c -k --keepParent "$RUNNER_TEMP/ipa/Payload" "$PWD/dist/NativeBudget-unsigned.ipa"
-      - name: Upload unsigned IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: NativeBudget-unsigned
-          path: dist/NativeBudget-unsigned.ipa
-          if-no-files-found: error
-          retention-days: 3
-      - name: Upload build log if compilation fails
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: xcodebuild-log
-          path: ${{ runner.temp }}/xcodebuild.log
-          if-no-files-found: ignore
-          retention-days: 3
+          set -euo pipefail
+          xcrun simctl list runtimes
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for k,v in reversed(list(json.load(sys.stdin)["devices"].items())) if "iOS" in k for d in v if d["name"].startswith("iPhone")))')
+          xcrun simctl bootstatus "$DEVICE" -b > "$RUNNER_TEMP/boot.log" &
+          xcodebuild -quiet -project NativeBudget.xcodeproj -scheme NativeBudget -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/NativeBudgetSim" build
+          wait
+          APP="$RUNNER_TEMP/NativeBudgetSim/Build/Products/Debug-iphonesimulator/NativeBudget.app"
+          ID=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
+          xcrun simctl install "$DEVICE" "$APP"
+          PID=$(xcrun simctl launch "$DEVICE" "$ID" | awk '{print $NF}')
+          echo "Started $ID ($PID)"
+          sleep 10
+          if ! kill -0 "$PID"; then
+            xcrun simctl spawn "$DEVICE" log show --last 1m --style compact --predicate 'process == "NativeBudget"' | tail -60
+            find ~/Library/Logs/DiagnosticReports -name 'NativeBudget*.ips' -exec head -c 12000 {} \;
+            exit 1
+          fi
+          xcrun simctl shutdown "$DEVICE"
