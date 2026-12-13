@@ -465,8 +465,32 @@ struct RootView: View {
             BudgetStore.synchronizeWidget(startDay: startDay)
             #if targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("-ChartPreview") {
-                tab = 2
-                if ProcessInfo.processInfo.arguments.contains("-ShowFlow") { showFlow = true }
+                let page = ProcessInfo.processInfo.environment["BUDGET_SCREEN"] ?? "wheel"
+                switch page {
+                case "wealth": tab = 4
+                case "goals": tab = 0
+                case "loans": tab = 0; goalPage = .loans
+                case "projection": tab = 0; goalPage = .projection
+                case "stats": tab = 3
+                case "calendar": tab = 2; budgetView = 0; expandedDay = true
+                case "forecast": tab = 2; budgetView = 2
+                case "tracking": tab = 2; tracking = true
+                case "flow": tab = 2; showFlow = true
+                case "filters": showActivityFilters = true
+                case "expense": openAdd(Date())
+                case "transfer": accountAction = .transfer
+                case "account": accountAction = .add
+                case "recurring": openRule()
+                case "settings": showSettings = true
+                case "groups": showGroups = true
+                case "period": editingPeriod = true
+                case "plan": quickPlan = true
+                case "backup": showBackups = true
+                case "imports": showWallet = true
+                case "trips": planningSection = .trips
+                case "activity": break
+                default: tab = 2
+                }
             }
             if ProcessInfo.processInfo.arguments.contains("-CheckPopulatedLaunch"),
                entries.count == 400, pending.count >= 392, tab == 1 {

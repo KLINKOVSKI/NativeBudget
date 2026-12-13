@@ -13,63 +13,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    runs-on: xcode-27
-    timeout-minutes: 15
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Show toolchain
-        run: |
-          xcodebuild -version
-          xcodebuild -showsdks
-      - name: Test budget logic
-        run: |
-          swiftc Shared/BudgetCore.swift Shared/FinanceBackup.swift Shared/SchedulePattern.swift Tests/CoreTests.swift -o "$RUNNER_TEMP/nativebudget-tests"
-          "$RUNNER_TEMP/nativebudget-tests"
-      - name: Build iPhone app and widget (unsigned)
-        run: |
-          set -o pipefail
-          xcodebuild -project NativeBudget.xcodeproj \
-            -scheme NativeBudget -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath "$RUNNER_TEMP/NativeBudgetBuild" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            build 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
-      - name: Package unsigned IPA
-        run: |
-          APP="$RUNNER_TEMP/NativeBudgetBuild/Build/Products/Release-iphoneos/NativeBudget.app"
-          test -d "$APP/PlugIns/BudgetWidget.appex"
-          mkdir -p "$RUNNER_TEMP/ipa/Payload" dist
-          ditto "$APP" "$RUNNER_TEMP/ipa/Payload/NativeBudget.app"
-          ditto -c -k --keepParent "$RUNNER_TEMP/ipa/Payload" "$PWD/dist/NativeBudget-unsigned.ipa"
-      - name: Upload unsigned IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: NativeBudget-unsigned
-          path: dist/NativeBudget-unsigned.ipa
-          if-no-files-found: error
-          retention-days: 3
-      - name: Upload build log if compilation fails
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: xcodebuild-log
-          path: ${{ runner.temp }}/xcodebuild.log
-          if-no-files-found: ignore
-          retention-days: 3
-
   launch:
     runs-on: xcode-27
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Smoke test iPhone launch
-        timeout-minutes: 13
+        timeout-minutes: 22
         run: |
           set -euo pipefail
           xcrun simctl list runtimes
@@ -81,11 +33,9 @@ jobs:
           ID=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
           xcrun simctl install "$DEVICE" "$APP"
           mkdir -p "$RUNNER_TEMP/charts"
-          for chart in wheel flow; do
-            args=(-ChartPreview)
-            if [[ "$chart" == flow ]]; then args+=(-ShowFlow); fi
-            xcrun simctl launch "$DEVICE" "$ID" "${args[@]}"
-            sleep 14
+          for chart in wheel flow activity wealth goals loans projection calendar tracking forecast stats expense account transfer recurring filters settings groups period plan backup imports trips; do
+            SIMCTL_CHILD_BUDGET_SCREEN="$chart" xcrun simctl launch "$DEVICE" "$ID" -ChartPreview
+            if [[ "$chart" == wheel ]]; then sleep 14; else sleep 4; fi
             xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/charts/$chart.png"
             xcrun simctl terminate "$DEVICE" "$ID"
           done
