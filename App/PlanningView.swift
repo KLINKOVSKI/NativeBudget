@@ -590,10 +590,18 @@ struct AccountSheet: View {
     @State private var step = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var addDestination = false
+    @State private var extraAccounts: [AccountBook.Account] = []
+
+    private var transferAccounts: [AccountBook.Account] {
+        book.accounts + extraAccounts.filter { extra in !book.accounts.contains { $0.id == extra.id } }
+    }
+
     private var adding: Bool { action.id == "add" }
+    private var transferring: Bool { action.id == "transfer" }
     private var title: String {
         if adding { return ["Account name", "What type of account?", "Account balance?"][step] }
-        return action.id == "transfer" ? "Transfer" : "Edit account"
+        return transferring ? ["Transfer from?", "Transfer to?", "For what amount?"][step] : "Edit account"
     }
 
     private func move(_ delta: Int) {
@@ -602,6 +610,10 @@ struct AccountSheet: View {
     }
 
     private func next() {
+        if transferring && step < 2 {
+            addDestination = true
+            return
+        }
         guard adding && step < 2 else { save(); return }
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             error = "Enter an account name."
@@ -630,16 +642,37 @@ struct AccountSheet: View {
     }
 
     var body: some View {
-        EditorPage(title: title, theme: theme, progress: adding ? (step + 1, 3) : nil,
+        EditorPage(title: title, theme: theme, progress: adding || transferring ? (step + 1, 3) : nil,
                    back: step > 0 ? { move(-1) } : nil, close: { dismiss() },
-                   actionTitle: adding && step < 2 ? "Continue" : "Save", action: next) {
+                   actionTitle: step < 2 && transferring ? "+ Add another account" : adding && step < 2 ? "Continue" : "Save", action: next) {
             if case .transfer = action {
-                EditorPanel(theme: theme) {
-                    let accounts = book.accounts.map { ($0.id, $0.name) }
-                    BudgetChoice(title: "From", selection: $from, options: accounts, icon: "arrow.up.right")
-                    BudgetChoice(title: "To", selection: $to, options: accounts, icon: "arrow.down.left")
-                    BudgetDateField(title: "Date", selection: $date, latest: Date())
-                    TextField("Amount (€)", text: $amount).keyboardType(.decimalPad).font(.title2)
+                if step < 2 {
+                    Text("Accounts").font(.headline)
+                    ForEach(transferAccounts.filter { step == 0 || $0.id != from }) { account in
+                        Button {
+                            if step == 0 { from = account.id } else { to = account.id }
+                            move(1)
+                        } label: {
+                            EditorPanel(theme: theme) {
+                                HStack {
+                                    Label(account.name, systemImage: "wallet.bifold")
+                                    Spacer()
+                                    Text(Money.format(book.balance(account, through: FinanceBackup.dateKey(Date()))))
+                                        .foregroundStyle(theme.positive).bold()
+                                }
+                            }
+                        }
+                    }
+                    if transferAccounts.count <= step {
+                        Text("Add another account to make a transfer.").foregroundStyle(theme.muted)
+                    }
+                } else {
+                    EditorPanel(theme: theme) {
+                        LabeledContent("From", value: transferAccounts.first { $0.id == from }?.name ?? "")
+                        LabeledContent("To", value: transferAccounts.first { $0.id == to }?.name ?? "")
+                        TextField("Amount (€)", text: $amount).keyboardType(.decimalPad).font(.title2)
+                        BudgetDateField(title: "Date", selection: $date, latest: Date())
+                    }
                 }
             } else {
                 if !adding || step == 0 {
@@ -675,10 +708,13 @@ struct AccountSheet: View {
                 type = account.type
                 amount = NSDecimalNumber(decimal: Decimal(account.opening) / 100).stringValue
                 date = CSVImport.walletDate(account.start + "-01") ?? Date()
-            } else if case .transfer = action {
-                from = book.accounts.first?.id ?? ""
-                to = book.accounts.dropFirst().first?.id ?? ""
             }
+        }
+        .sheet(isPresented: $addDestination) {
+            AccountSheet(action: .add, didSave: { account in
+                extraAccounts.append(account)
+                didSave(account)
+            }, book: book, theme: theme)
         }
     }
 
@@ -687,7 +723,7 @@ struct AccountSheet: View {
             let day = FinanceBackup.dateKey(date)
             if case .transfer = action {
                 let value = try Money.positive(amount)
-                guard from != to, book.accounts.filter({ ($0.id == from || $0.id == to) && day >= $0.start }).count == 2 else {
+                guard from != to, transferAccounts.filter({ ($0.id == from || $0.id == to) && day >= $0.start }).count == 2 else {
                     error = "Choose two different accounts open on this date."
                     return
                 }

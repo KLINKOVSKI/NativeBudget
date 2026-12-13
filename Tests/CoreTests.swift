@@ -89,7 +89,25 @@ import Foundation
         precondition(edited.total(on: day, cashOnly: true) == 12444)
     }
 
+    static func testLiveCashForecast() {
+        func day(_ n: Int) -> Date { CSVImport.walletDate("2026-12-\(n)")! }
+        let book = AccountBook(state: ["accounts": [["id": "cash", "opening": 88.71, "start": "2026-12"]]])
+        let period = WorkspacePeriod(month: day(13), startDay: 1)
+        var pending = (10...31).map { index in
+            WorkspaceOccurrence(id: "daily-\(index)", date: day(index), name: "Shop",
+                                category: "Groceries", kind: .expense, cents: 1129)
+        }
+        pending.append(.init(id: "salary", date: day(27), name: "Salary", category: "Income",
+                             kind: .income, cents: 370000))
+        let points = book.cashForecast(period: period, pending: pending, today: day(13))
+        precondition(points[11].cents == 8871 && points[12].cents == 7742)
+        precondition(points.first { $0.cents < 0 }?.cents == -161)
+        precondition(points.first { $0.cents < 0 }.map { FinanceBackup.dateKey($0.date) } == "2026-12-20")
+        precondition(points.last?.cents == 357420)
+    }
+
     static func main() throws {
+        testLiveCashForecast()
         try testSavingMultipleAccounts()
         testAccounts()
         testSpendingPlan()

@@ -225,7 +225,7 @@ struct RootView: View {
     @State private var entryKind = EntryKind.expense
     @State private var ruleKind = EntryKind.expense
     @State private var ruleStart = Date()
-    @State private var tab = 4
+    @State private var tab = 1
     @State private var goalPage = PlanningSection.goals
     @State private var accountAction: AccountAction?
     @State private var savedAccount: AccountBook.Account?
@@ -504,10 +504,10 @@ struct RootView: View {
                 }.buttonStyle(BudgetPressStyle()).accessibilityHint("Toggle header amount")
             }
             if tab == 4 {
-                BudgetSegments("Period", selection: $wealthRange, options: ["1M", "YTD", "1Y", "All"].map { ($0, $0) })
+                BudgetSegments("Period", selection: $wealthRange, options: ["1M", "YTD", "1Y", "All"].map { ($0, $0) }, onColor: true)
                     .frame(maxWidth: 280)
             } else if tab == 3 {
-                BudgetSegments("Range", selection: $statsRange, options: ["7 days", "1M", "1Y", "All"].map { ($0, $0) })
+                BudgetSegments("Range", selection: $statsRange, options: ["7 days", "1M", "1Y", "All"].map { ($0, $0) }, onColor: true)
             } else if tab == 0 {
                 BudgetSegments("Goals", selection: $goalPage, options: [(.goals, "Goals"), (.loans, "Loans"), (.projection, "Projection")])
             }
@@ -559,7 +559,7 @@ struct RootView: View {
                 Button { editingPeriod = true } label: {
                     Label(periodRange.formatted(.interval.day().month(.abbreviated)), systemImage: "chevron.down")
                         .font(.caption.weight(.semibold)).padding(.horizontal, 13)
-                        .frame(minHeight: 46)
+                        .frame(minHeight: 34)
                         .background(.white.opacity(0.13), in: Capsule())
                 }
                 .buttonStyle(BudgetPressStyle())
@@ -1225,10 +1225,14 @@ struct RootView: View {
         }
     }
     private func forecastPoints(_ accounts: AccountBook) -> [ForecastPoint] {
-        let cash = accounts.accounts.contains(where: \.cash)
+        if accounts.accounts.contains(where: \.cash) {
+            return accounts.cashForecast(period: period, pending: pending).map {
+                ForecastPoint(date: $0.date, value: $0.cents)
+            }
+        }
         let calendar = Calendar.current
         var amounts: [Date: Int64] = [:]
-        for entry in monthly where !cash {
+        for entry in monthly {
             let day = calendar.startOfDay(for: entry.date)
             amounts[day, default: 0] += entry.kindRaw == "income" ? entry.cents : -entry.cents
         }
@@ -1238,8 +1242,7 @@ struct RootView: View {
         var running: Int64 = 0
         return period.days.map { day in
             running += amounts[day, default: 0]
-            let balance = cash ? accounts.total(on: day, cashOnly: true) : 0
-            return ForecastPoint(date: day, value: running + balance)
+            return ForecastPoint(date: day, value: running)
         }
     }
 
@@ -1257,16 +1260,25 @@ struct RootView: View {
                     metric("End of period", end, end < 0 ? theme.negative : theme.positive)
                     metric("Change", end - actual, theme.muted)
                 }
-                if let low = points.first(where: { $0.value < 0 && $0.date >= Calendar.current.startOfDay(for: Date()) }) {
-                    Label("Negative net on \(low.date.formatted(.dateTime.day().month())) · \(Money.format(low.value))", systemImage: "exclamationmark.triangle")
-                        .font(.subheadline.bold()).foregroundStyle(theme.negative)
-                }
                 BudgetBars(points: points, title: "Net cash flow", unit: .day, theme: theme,
                            income: false, forecast: true)
-                Text(cash ? "Cash balances include assigned transactions. Pending items this period are projected against cash." : "Monthly net cash flow from zero. Recorded and unconfirmed scheduled payments are included once.")
+                if let low = points.first(where: { $0.value < 0 && $0.date >= Calendar.current.startOfDay(for: Date()) }) {
+                    Label("Negative balance on \(low.date.formatted(.dateTime.day().month())) · \(Money.format(low.value))", systemImage: "exclamationmark.triangle")
+                        .font(.subheadline.bold()).foregroundStyle(theme.negative)
+                        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(theme.negative.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
+                }
+                Text(cash ? "Cash includes assigned transactions. Overdue payments stay in Activity until confirmed." : "Monthly net cash flow from zero. Recorded and unconfirmed scheduled payments are included once.")
                     .font(.caption).foregroundStyle(theme.muted)
             }
-            upcomingCard
+            if cash {
+                card {
+                    Text("Upcoming").font(.headline)
+                    let upcoming = pending.filter { $0.date >= Calendar.current.startOfDay(for: Date()) }
+                    if upcoming.isEmpty { Text("No upcoming payments.").foregroundStyle(theme.muted) }
+                    ForEach(upcoming) { occurrenceRow($0) }
+                }
+            } else { upcomingCard }
         }
     }
 
@@ -1354,8 +1366,7 @@ struct RootView: View {
                 quickAction("Expense", "arrow.up.right", theme.negative) { openAdd(defaultDate) }
                 quickAction("Income", "arrow.down.left", theme.positive) { openAdd(defaultDate, kind: .income) }
                 quickAction("Transfer", "arrow.left.arrow.right", theme.gold) {
-                    if accounts.accounts.count < 2 { message = "Add two accounts before transferring money." }
-                    else { accountAction = .transfer }
+                    accountAction = .transfer
                 }
             }
             VStack(alignment: .leading, spacing: 10) {

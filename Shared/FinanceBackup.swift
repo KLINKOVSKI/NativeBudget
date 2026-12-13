@@ -686,6 +686,24 @@ struct AccountBook {
         }
     }
 
+    // A live account balance is the starting point. Overdue items remain in
+    // Activity for confirmation until they become actual account movements.
+    func cashForecast(period: WorkspacePeriod, pending: [WorkspaceOccurrence],
+                      today: Date = Date()) -> [(date: Date, cents: Int64)] {
+        let calendar = period.calendar
+        let first = calendar.startOfDay(for: today)
+        var changes: [Date: Int64] = [:]
+        for item in pending where item.date >= first && period.contains(item.date) {
+            let day = calendar.startOfDay(for: item.date)
+            changes[day, default: 0] += item.kind == .income ? item.cents : -item.cents
+        }
+        var projected: Int64 = 0
+        return period.days.map { day in
+            projected += changes[day, default: 0]
+            return (day, total(on: day, cashOnly: true) + projected)
+        }
+    }
+
     func history(since start: Date, through end: Date = Date()) -> [(date: Date, cents: Int64)] {
         let first = FinanceBackup.dateKey(start)
         let last = FinanceBackup.dateKey(end)

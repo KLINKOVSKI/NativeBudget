@@ -96,7 +96,9 @@ The Android comparison used the signed-in emulator and the iOS source. It was no
 | Stats | Monday through Sunday, week/year stepping, daily average, income color, empty state and bar transaction detail | Category ring remains. No reference tutorial, group treemap or comparison with last period. |
 | Settings | Reviewed My Kakeibo and My data. Kept local controls, Shortcut and backup paths. | No account, notification or privacy settings were changed. No deletion or paid actions tested. |
 
-Retest transitions, chart touches, optional accounts, scheduled posting, narrow screens and accessibility on iPhone. The prior account and guided-entry notes describe earlier builds. Activity now shows total wealth and Calendar still separates cash.
+Retest transitions, chart touches, optional accounts, scheduled posting, narrow screens and accessibility on iPhone. The prior account and guided-entry notes describe earlier builds. Activity now opens first and shows total wealth. Calendar still separates cash. Transfers let users choose source and destination and add an account mid-flow.
+
+Live cash forecast starts at assigned balances and includes outstanding occurrences from today forward. Overdue unconfirmed items stay in Activity and Tracking. With €88.71 cash on December 13, €11.29 daily and €3,700 income December 27, the first negative day is December 20 at −€1.61 and December 31 closes at €3,574.20. The account-free view retains the existing period net calculation.
 
 ## Verification
 
