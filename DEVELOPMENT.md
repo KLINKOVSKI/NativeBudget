@@ -82,7 +82,27 @@ Observed in Kakeibo on the emulator with a test ledger. These are reference beha
 - Buttons use rectangular hit regions and at least 44 points of height. Seven-column grids use the available column width to avoid overlapping neighbors. Tab targets cover their entire column. Text entry includes the padded area. Activity repeat and schedule pause, resume and delete are visible actions.
 - Verify edge taps and scrolling with one hand on iPhone. Exercise the month and year grids, transfer date limit, large text, VoiceOver, merchant rule ordering and keyboard dismissal. The layout follows the reference walkthrough. Pixel-level and on-device parity remain unverified.
 
+## December 13 live emulator comparison
+
+On the Groceries detail screen, €350 less €31.29 posted shows €318.71 before outstanding payments. NativeBudget also retains the after-schedule figure. The Android comparison used the signed-in emulator and the iOS source. It was not a side-by-side iPhone test. No new reference transactions or accounts were saved.
+
+| Reference screen | Changes in NativeBudget | Still different or unverified |
+| --- | --- | --- |
+| Wealth | Gold header, eye for the header amount, All range, change since start, green curve, allocation above accounts | Original illustrations replace photos. Allocation uses stacked blocks. Grouped account sections, chart modes and account hiding remain different. |
+| Goals, Loans, Projection | Taller goal covers, Details toggle with monthly estimate, loan empty state, page titles | Projection assumptions and loan editor are native. No photo library or inflation range. |
+| Activity | Total wealth, quick actions, account-first entry with card/list options, prominent amount, three-column categories, search, filter sheet, overdue confirmations before upcoming and recorded items | Filters use existing monthly periods. Transfer setup, pay later, reimbursements, trips and recurring entry shortcuts still differ. |
+| Accounts | Name suggestions, account type tiles and opening balance steps, retained verified save | Local EUR only. No bank logo catalogue, separate description or bank linking. |
+| Budget, Calendar, Forecast | Expand or collapse a selected day, color net activity, cash and yearly strips, two-color plan summary, status dots, weekday and month grids, pending detail, period save/cancel and tappable group transactions | Month and day controls are separate. Future confirmations still use the scheduled date. Kakeibo offered receipt today on a future salary. Forecast uses the current assigned-account model. |
+| Stats | Monday through Sunday, week/year stepping, daily average, income color, empty state and bar transaction detail | Category ring remains. No reference tutorial, group treemap or comparison with last period. |
+| Settings | Reviewed My Kakeibo and My data. Kept local controls, Shortcut and backup paths. | No account, notification or privacy settings were changed. No deletion or paid actions tested. |
+
+Retest transitions, chart touches, optional accounts, scheduled posting, narrow screens and accessibility on iPhone. The prior account and guided-entry notes describe earlier builds. Activity now opens first and shows total wealth. Calendar still separates cash. Transfers let users choose source and destination and add an account mid-flow.
+
+Live cash forecast starts at assigned balances and includes outstanding occurrences from today forward. Overdue unconfirmed items stay in Activity and Tracking. With €88.71 cash on December 13, €11.29 daily and €3,700 income December 27, the first negative day is December 20 at −€1.61 and December 31 closes at €3,574.20. The account-free view retains the existing period net calculation.
+
 ## Verification
+
+- [Live walkthrough build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49097640441) passed core tests, including the December 13 cash forecast regression, Xcode compilation and unsigned app and widget packaging. Verified the downloaded archive digest and both executable paths. No iPhone runtime or touch tests were performed. The emulator was left on Activity.
 
 - [Custom controls build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49095082136) passed the Foundation tests, Xcode app and widget compilation and unsigned packaging. Verified the ZIP digest and both IPA executables. The source audit found no remaining system picker, menu, context menu, stepper, list or form declarations in App. Physical touch behavior has not been verified.
 

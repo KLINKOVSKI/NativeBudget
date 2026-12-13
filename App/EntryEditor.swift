@@ -14,6 +14,10 @@ struct EntryEditor: View {
     @Environment(\.modelContext) private var context
     @AppStorage("workspaceTheme") private var themeName = "Cream"
     @State private var step = 0
+    @State private var accounts = AccountBook()
+    @State private var accountList = false
+    @State private var addAccount = false
+    private var firstStep: Int { accounts.accounts.isEmpty || existing != nil ? 0 : -1 }
     @State private var accountID = ""
     @FocusState private var enteringAmount: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -66,10 +70,15 @@ struct EntryEditor: View {
 
     private var title: String {
         if existing != nil { return "Edit transaction" }
-        return [kind.title, "Name & category", "Details"][step]
+        if step == -1 { return kind == .income ? "To which account?" : "From which account?" }
+        return ["For what amount?", kind.title + " details", "Optional"][step]
     }
 
     private func advance() {
+        if step == -1 {
+            withAnimation(reduceMotion ? nil : .snappy) { step = 0 }
+            return
+        }
         if existing != nil || step == 2 { save(); return }
         do {
             _ = try Money.transactionCents(amount, kind: kind, refund: refund)
@@ -85,14 +94,29 @@ struct EntryEditor: View {
 
     private func goBack() {
         error = nil
-        withAnimation(reduceMotion ? nil : .snappy) { step = max(0, step - 1) }
+        withAnimation(reduceMotion ? nil : .snappy) { step = max(firstStep, step - 1) }
     }
 
     var body: some View {
-        EditorPage(title: title, theme: theme, progress: existing == nil ? (step + 1, 3) : nil,
-                   back: step == 0 ? nil : goBack, close: { dismiss() },
-                   actionTitle: existing == nil && step < 2 ? "Continue" : "Save transaction", action: advance) {
-            if existing != nil || step == 0 { transactionFields }
+        EditorPage(title: title, theme: theme, progress: existing == nil ? (step + 1 - firstStep, 3 - firstStep) : nil,
+                   back: step == firstStep ? nil : goBack, close: { dismiss() },
+                   actionTitle: existing == nil && step < 2 ? "Continue" : existing == nil ? "Add " + kind.title.lowercased() : "Save transaction", action: advance) {
+            if step == -1 { accountStep }
+            if existing != nil { transactionFields }
+            if existing == nil && step == 0 {
+                TextField("0 €", text: $amount)
+                    .textFieldStyle(.plain).keyboardType(.decimalPad).multilineTextAlignment(.center)
+                    .font(.system(size: 54, weight: .heavy, design: .rounded)).foregroundStyle(theme.gold)
+                    .focused($enteringAmount).onAppear { enteringAmount = true }
+                    .frame(minHeight: 190).accessibilityLabel("Amount in euros")
+                DisclosureGroup(kind.title) {
+                    EditorChoices(options: EntryKind.allCases.map { ($0, $0.title) }, selection: $kind, theme: theme)
+                        .onChange(of: kind) { _, _ in category = ""; choseCategory = false }
+                    if kind == .expense {
+                        BudgetSegments("Expense type", selection: $refund, options: [(false, "Purchase"), (true, "Refund")])
+                    }
+                }
+            }
             if existing == nil && step == 1 {
                 EditorPanel(theme: theme) { merchantFields }
                 CategoryGrid(kind: kind, selection: Binding(get: { effectiveCategory }, set: chooseCategory),
@@ -114,7 +138,14 @@ struct EntryEditor: View {
         }
         .task {
             guard existing == nil else { return }
-            do { history = try BudgetStore.merchantHistory(context) }
+            do {
+                history = try BudgetStore.merchantHistory(context)
+                accounts = try loadAccounts()
+                if !accounts.accounts.isEmpty && step == 0 && amount.isEmpty {
+                    step = -1
+                    if accountID.isEmpty { accountID = accounts.accounts.first(where: { $0.cash })?.id ?? "" }
+                }
+            }
             catch { self.error = error.localizedDescription }
         }
         .sheet(isPresented: $showCategories) {
@@ -127,6 +158,42 @@ struct EntryEditor: View {
         .confirmationDialog("Remove this transaction?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
             Button("Remove", role: .destructive, action: remove)
             Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private func loadAccounts() throws -> AccountBook {
+        let state = try BudgetStore.currentBackup(context).state
+        let ledger = try context.fetch(FetchDescriptor<StoredEntry>()).map(\.value)
+        return AccountBook(state: state, entries: ledger)
+    }
+
+    private var accountStep: some View {
+        VStack(spacing: 18) {
+            BudgetSegments("Display", selection: $accountList, options: [(false, "Cards"), (true, "List")])
+            ForEach(accounts.accounts) { account in
+                Button { accountID = account.id } label: {
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(account.name).font(.headline)
+                            if !accountList { Spacer(minLength: 54) }
+                            Text(Money.format(accounts.balance(account, through: FinanceBackup.dateKey(Date()))))
+                                .font(.title3.bold())
+                        }
+                        Spacer()
+                        Image(systemName: account.id == accountID ? "checkmark.circle.fill" : "circle")
+                    }.padding(18).foregroundStyle(.white)
+                        .background(account.id == accountID ? theme.deep : theme.muted, in: RoundedRectangle(cornerRadius: 18))
+                }.accessibilityAddTraits(account.id == accountID ? .isSelected : [])
+            }
+            Button { accountID = "" } label: {
+                Label("Unassigned", systemImage: accountID.isEmpty ? "checkmark.circle.fill" : "circle")
+                    .frame(maxWidth: .infinity, minHeight: 48)
+            }
+            Button("Add another account", systemImage: "plus") { addAccount = true }
+        }.sheet(isPresented: $addAccount, onDismiss: {
+            do { accounts = try loadAccounts() } catch { self.error = error.localizedDescription }
+        }) {
+            AccountSheet(action: .add, didSave: { accountID = $0.id }, book: accounts, theme: theme)
         }
     }
 
@@ -527,11 +594,13 @@ struct EditorPage<Content: View>: View {
                 } else { Spacer() }
                 control("Close", icon: "xmark", action: close)
             }.padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 8)
+            if !title.isEmpty {
             Text(title)
                 .font(.system(.largeTitle, design: .rounded, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 22).padding(.bottom, 14)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16, content: content)
                     .frame(maxWidth: 580)
@@ -545,7 +614,7 @@ struct EditorPage<Content: View>: View {
                 Text(actionTitle).font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 50)
                     .foregroundStyle(.white)
-                    .background(theme.deep, in: RoundedRectangle(cornerRadius: 16))
+                    .background(progress != nil && actionTitle == "Continue" ? theme.gold : theme.deep, in: Capsule())
             }
             .buttonStyle(BudgetPressStyle())
             .padding(.horizontal, 18).padding(.vertical, 10)
@@ -642,20 +711,24 @@ struct CategoryGrid: View {
             if sections.isEmpty {
                 Text("No categories found").font(.subheadline).foregroundStyle(theme.muted)
             }
-            ForEach(sections) { section in
-                EditorPanel(theme: theme) {
-                    Text(section.name).font(.headline).accessibilityAddTraits(.isHeader)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 10)], spacing: 10) {
+            EditorPanel(theme: theme) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 8) {
+                    Button {
+                        newName = search
+                        customEntry = true
+                    } label: {
+                        VStack {
+                            Image(systemName: "plus").frame(width: 40, height: 40).background(theme.background, in: RoundedRectangle(cornerRadius: 10))
+                            Text("Add").font(.footnote)
+                        }.foregroundStyle(theme.gold).frame(maxWidth: .infinity, minHeight: 78)
+                    }
+                    ForEach(sections) { section in
                         ForEach(section.categories, id: \.self) { name in
                             tile(name, icon: section.icon, color: palette[abs(section.colorIndex % palette.count)])
                         }
                     }
                 }
             }
-            Button("Custom category", systemImage: "plus") {
-                newName = search.isEmpty ? selection : search
-                customEntry = true
-            }.font(.subheadline.weight(.semibold))
         }
         .sheet(isPresented: $customEntry) {
             EditorPage(title: "Custom category", theme: theme, close: { customEntry = false },
@@ -677,10 +750,10 @@ struct CategoryGrid: View {
             selection = name
         } label: {
             VStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(color).frame(width: 38, height: 38)
-                    .background(color.opacity(0.16), in: RoundedRectangle(cornerRadius: 11))
-                Text(name).font(.footnote.weight(.medium)).multilineTextAlignment(.center)
+                Image(systemName: selected ? "checkmark" : icon).font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white).frame(width: 41, height: 41)
+                    .background(color, in: RoundedRectangle(cornerRadius: 10))
+                Text(name).font(.footnote.weight(selected ? .bold : .medium)).multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity, minHeight: 73)
             .padding(4)
