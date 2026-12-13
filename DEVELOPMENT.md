@@ -48,7 +48,7 @@ Observed in Kakeibo on the emulator with a test ledger. These are reference beha
 ## Entry and category behavior
 
 - New transactions accept an amount and either a category or a name. A missing name uses the selected category. The selected category appears first in the grid.
-- New entries and schedules suggest an expense rule first, then a single consistent category for the same merchant and type. Explicit choices win. History stays on device. A long press in Activity opens Repeat transaction with the selected period's default date and a separate save step.
+- New entries and schedules suggest an expense rule first, then a single consistent category for the same merchant and type. Explicit choices win. History stays on device. The repeat arrow in Activity opens Repeat transaction with the selected period's default date and a separate save step.
 - Activity groups uncategorized, unsplit expenses for the current period. Users can expand a merchant to inspect individual payments. Applying choices updates the selected rows in one save. Generic Apple Pay and Correction labels stay separate. Batch choices do not create merchant rules.
 
 ## December 12 implementation
@@ -76,7 +76,15 @@ Observed in Kakeibo on the emulator with a test ledger. These are reference beha
 - Activity used to hide non-cash accounts even when created from that screen. Both account grids now list all groups. Only Everyday and Credit feed the cash header.
 - Account saves reuse a draft ID on retry and read the row through a fresh SwiftData context before dismissing. A confirmation identifies the saved account. Regression coverage creates, serializes, reloads and edits two accounts. Verify both tabs and relaunch on device.
 
+## Custom controls and tap targets
+
+- Replaced system picker menus, segmented pickers, date fields, steppers, form lists and context menus with themed controls. Keep text editing, accessibility behavior, file access and destructive confirmations native. The shared controls live in App/BudgetControls.swift.
+- Buttons use rectangular hit regions and at least 44 points of height. Seven-column grids use the available column width to avoid overlapping neighbors. Tab targets cover their entire column. Text entry includes the padded area. Activity repeat and schedule pause, resume and delete are visible actions.
+- Verify edge taps and scrolling with one hand on iPhone. Exercise the month and year grids, transfer date limit, large text, VoiceOver, merchant rule ordering and keyboard dismissal. The layout follows the reference walkthrough. Pixel-level and on-device parity remain unverified.
+
 ## Verification
+
+- [Custom controls build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49095082136) passed the Foundation tests, Xcode app and widget compilation and unsigned packaging. Verified the ZIP digest and both IPA executables. The source audit found no remaining system picker, menu, context menu, stepper, list or form declarations in App. Physical touch behavior has not been verified.
 
 - [Second account build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49094005657) passed core tests including the two-account backup round trip, Xcode app and widget compilation, and unsigned IPA packaging. Verified archive digest and both executables. The original phone symptom has not been reproduced on device.
 

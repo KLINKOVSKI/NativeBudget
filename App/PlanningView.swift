@@ -66,6 +66,7 @@ struct PlanningView: View {
     var netWorth: Int64? = nil
     var monthlySurplus: Int64? = nil
     @State private var managing = false
+    @State private var removing: Int?
     @State private var rows: [[String: Any]] = []
     @State private var draft: Draft?
     @State private var error: String?
@@ -93,19 +94,20 @@ struct PlanningView: View {
                     Group {
                         if section == .projection { projection }
                         else {
-                            List {
+                            BudgetForm {
                                 ForEach(rows.indices, id: \.self) { index in
-                                    Button { draft = Draft(row: rows[index], index: index) } label: {
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            Text(rows[index][section.titleKey] as? String ?? section.rawValue).font(.headline)
-                                            summary(rows[index])
+                                    HStack {
+                                        Button { draft = Draft(row: rows[index], index: index) } label: {
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                Text(rows[index][section.titleKey] as? String ?? section.rawValue).font(.headline)
+                                                summary(rows[index])
+                                            }.frame(maxWidth: .infinity, alignment: .leading)
                                         }
-                                    }.foregroundStyle(.primary)
-                                }
-                                .onDelete { offsets in
-                                    var updated = rows
-                                    updated.remove(atOffsets: offsets)
-                                    save(updated)
+                                        Button(role: .destructive) { removing = index } label: {
+                                            Image(systemName: "trash").frame(width: 46, height: 46)
+                                        }.accessibilityLabel("Delete item")
+                                    }
+                                    Divider()
                                 }
                                 Button("Add item", systemImage: "plus") {
                                     draft = Draft(row: ["id": UUID().uuidString], index: nil)
@@ -116,6 +118,15 @@ struct PlanningView: View {
                     .navigationTitle(section.rawValue)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
                 }
+            }
+        }
+        .confirmationDialog("Delete this item?", isPresented: Binding(
+            get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { index in
+            Button("Delete", role: .destructive) {
+                guard rows.indices.contains(index) else { return }
+                var updated = rows
+                updated.remove(at: index)
+                save(updated)
             }
         }
         .sheet(isPresented: $managing, onDismiss: load) {
@@ -246,9 +257,8 @@ struct PlanningView: View {
         let total = values.last ?? start
         let capital = start + monthly * Double(years * 12)
         return VStack(alignment: .leading, spacing: 14) {
-            Picker("Horizon", selection: $years) {
-                ForEach([10, 20, 30], id: \.self) { Text("\($0) years").tag($0) }
-            }.pickerStyle(.segmented).onChange(of: years) { _, _ in selectedYear = nil }
+            BudgetSegments("Horizon", selection: $years, options: [10, 20, 30].map { ($0, "\($0) years") })
+                .onChange(of: years) { _, _ in selectedYear = nil }
             Section("Projection") {
                 LabeledContent("Value", value: euro(total))
                     .font(.headline).monospacedDigit()
@@ -323,7 +333,7 @@ private struct PlanningEditor: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            BudgetForm {
                 if section == .goals {
                     Toggle("Track my net worth", isOn: Binding(get: { record["nativeNetWorth"] as? Bool ?? false },
                                                                set: { record["nativeNetWorth"] = $0 }))
@@ -331,6 +341,7 @@ private struct PlanningEditor: View {
                 ForEach(section.fields) { field in
                     switch field.type {
                     case .text, .number:
+                        Text(field.title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         TextField(field.title, text: Binding(get: {
                             if let value = record[field.id] as? String { return value }
                             if let value = record[field.id] as? NSNumber { return value.stringValue }
@@ -338,10 +349,10 @@ private struct PlanningEditor: View {
                         }, set: { record[field.id] = $0 }))
                         .keyboardType(field.type == .number ? .decimalPad : .default)
                     case .date:
-                        DatePicker(field.title, selection: Binding(
+                        BudgetDateField(title: field.title, selection: Binding(
                             get: { CSVImport.walletDate(record[field.id] as? String ?? "") ?? Date() },
                             set: { record[field.id] = FinanceBackup.dateKey($0) }
-                        ), displayedComponents: .date)
+                        ))
                     case .toggle:
                         Toggle(field.title, isOn: Binding(get: { record[field.id] as? Bool ?? false },
                                                           set: { record[field.id] = $0 }))
@@ -442,9 +453,8 @@ struct WealthPage: View {
         let points = book.history(since: start)
         VStack(alignment: .leading, spacing: 16) {
             EditorPanel(theme: theme) {
-                Picker("Period", selection: $range) {
-                    ForEach(["1M", "YTD", "1Y", "All"], id: \.self) { Text($0) }
-                }.pickerStyle(.segmented).onChange(of: range) { _, _ in selected = nil }
+                BudgetSegments("Period", selection: $range, options: ["1M", "YTD", "1Y", "All"].map { ($0, $0) })
+                    .onChange(of: range) { _, _ in selected = nil }
                 if book.accounts.isEmpty {
                     ContentUnavailableView("Track your net worth", systemImage: "chart.line.uptrend.xyaxis",
                                            description: Text("Add a balance to start your chart."))
@@ -473,10 +483,7 @@ struct WealthPage: View {
             if !book.accounts.isEmpty {
                 EditorPanel(theme: theme) {
                     Text("Allocation").font(.headline)
-                    Picker("Allocation", selection: $grouped) {
-                        Text("By group").tag(true)
-                        Text("By account").tag(false)
-                    }.pickerStyle(.segmented)
+                    BudgetSegments("Allocation", selection: $grouped, options: [(true, "By group"), (false, "By account")])
                     let parts = allocation
                     let largest = parts.map { abs($0.cents) }.max() ?? 0
                     ForEach(parts) { part in
@@ -511,15 +518,15 @@ struct AccountSheet: View {
                    close: { dismiss() }, actionTitle: "Save", action: save) {
             EditorPanel(theme: theme) {
                 if case .transfer = action {
-                    Picker("From", selection: $from) { ForEach(book.accounts) { Text($0.name).tag($0.id) } }
-                    Picker("To", selection: $to) { ForEach(book.accounts) { Text($0.name).tag($0.id) } }
-                    DatePicker("Date", selection: $date, in: ...Date(), displayedComponents: .date)
+                    let accounts = book.accounts.map { ($0.id, $0.name) }
+                    BudgetChoice(title: "From", selection: $from, options: accounts, icon: "arrow.up.right")
+                    BudgetChoice(title: "To", selection: $to, options: accounts, icon: "arrow.down.left")
+                    BudgetDateField(title: "Date", selection: $date, latest: Date())
                 } else {
                     TextField("Account name", text: $name)
-                    Picker("Group", selection: $type) {
-                        ForEach(["Everyday", "Credit", "Savings", "Investments", "Property", "Loan"], id: \.self) { Text($0) }
-                    }
-                    DatePicker("Opening month", selection: $date, displayedComponents: .date)
+                    let groups = ["Everyday", "Credit", "Savings", "Investments", "Property", "Loan"]
+                    BudgetChoice(title: "Group", selection: $type, options: groups.map { ($0, $0) }, icon: "square.grid.2x2")
+                    BudgetDateField(title: "Opening month", selection: $date, monthOnly: true)
                     Text("Enter your balance at the beginning of the month. Use a minus sign for debt.")
                         .font(.footnote).foregroundStyle(theme.muted)
                 }

@@ -34,10 +34,16 @@ struct BackupView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Button("Export Finance JSON backup") { prepareExport(.json) }
-                Button("Export transaction CSV") { prepareExport(.commaSeparatedText) }
-                Button("Import Finance JSON backup") { importing = true }
+            BudgetForm {
+                Button { prepareExport(.json) } label: {
+                    BudgetLinkLabel(title: "Export Finance JSON backup", icon: "square.and.arrow.up")
+                }
+                Button { prepareExport(.commaSeparatedText) } label: {
+                    BudgetLinkLabel(title: "Export transaction CSV", icon: "tablecells")
+                }
+                Button { importing = true } label: {
+                    BudgetLinkLabel(title: "Import Finance JSON backup", icon: "square.and.arrow.down")
+                }
             }
             .navigationTitle("Backups & export")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

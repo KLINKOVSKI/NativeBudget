@@ -16,26 +16,34 @@ struct MerchantRulesView: View {
     }
 
     var body: some View {
-        Form {
-            Section {
-                ForEach($rules) { $rule in
-                    VStack(alignment: .leading, spacing: 8) {
-                        TextField("Merchant contains", text: $rule.pattern)
-                        TextField("Category", text: $rule.category)
-                        TextField("Subcategory", text: $rule.subcategory)
-                        Toggle("Count toward everyday allowance", isOn: $rule.include)
+        BudgetForm {
+            Text("The first matching rule applies. Transaction edits take precedence.")
+                .font(.footnote).foregroundStyle(.secondary)
+            ForEach($rules) { $rule in
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("Merchant contains", text: $rule.pattern)
+                    TextField("Category", text: $rule.category)
+                    TextField("Subcategory", text: $rule.subcategory)
+                    Toggle("Count toward everyday allowance", isOn: $rule.include)
+                    HStack {
+                        let id = rule.id
+                        Button { moveRule(id, by: -1) } label: { Image(systemName: "arrow.up") }
+                            .accessibilityLabel("Move up").disabled(rules.first?.id == id)
+                        Button { moveRule(id, by: 1) } label: { Image(systemName: "arrow.down") }
+                            .accessibilityLabel("Move down").disabled(rules.last?.id == id)
+                        Spacer()
+                        Button(role: .destructive) { rules.removeAll { $0.id == id } } label: {
+                            Image(systemName: "trash")
+                        }.accessibilityLabel("Remove rule")
                     }
-                }.onDelete { rules.remove(atOffsets: $0) }
-                    .onMove { rules.move(fromOffsets: $0, toOffset: $1) }
-                Button("Add rule", systemImage: "plus") { rules.append(Rule()) }
-            } footer: {
-                Text("The first matching rule applies. Transaction edits take precedence.")
+                }
+                Divider()
             }
+            Button("Add rule", systemImage: "plus") { rules.append(Rule()) }
             if let error { Text(error).foregroundStyle(.red) }
         }
         .navigationTitle("Merchant rules")
         .toolbar {
-            ToolbarItem(placement: .primaryAction) { EditButton() }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save", action: save).disabled(rules.contains { trimmed($0.pattern).isEmpty })
             }
@@ -50,6 +58,11 @@ struct MerchantRulesView: View {
                 }
             } catch { self.error = error.localizedDescription }
         }
+    }
+
+    private func moveRule(_ id: UUID, by offset: Int) {
+        guard let index = rules.firstIndex(where: { $0.id == id }), rules.indices.contains(index + offset) else { return }
+        rules.swapAt(index, index + offset)
     }
 
     private func trimmed(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines) }

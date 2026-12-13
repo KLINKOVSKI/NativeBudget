@@ -102,7 +102,7 @@ struct EntryEditor: View {
                 if existing == nil {
                     EditorPanel(theme: theme) {
                         LabeledContent(merchant.isEmpty ? effectiveCategory : merchant, value: amount + " €").font(.headline)
-                        DatePicker("Date", selection: $date, displayedComponents: .date)
+                        BudgetDateField(title: "Date", selection: $date)
                     }
                 }
                 categoryButton
@@ -152,10 +152,7 @@ struct EntryEditor: View {
                 }
             EditorPanel(theme: theme) {
                 if kind == .expense {
-                    Picker("Expense type", selection: $refund) {
-                        Text("Purchase").tag(false)
-                        Text("Refund").tag(true)
-                    }.pickerStyle(.segmented)
+                    BudgetSegments("Expense type", selection: $refund, options: [(false, "Purchase"), (true, "Refund")])
                 }
                 Text("Amount (€)").font(.subheadline.weight(.medium)).foregroundStyle(theme.muted)
                 TextField("0.00", text: $amount)
@@ -173,7 +170,7 @@ struct EntryEditor: View {
                     Divider()
                     merchantFields
                     Divider()
-                    DatePicker("Date", selection: $date, displayedComponents: .date)
+                    BudgetDateField(title: "Date", selection: $date)
                 }
             }
         }
@@ -192,7 +189,7 @@ struct EntryEditor: View {
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                 }
             }
-        }.buttonStyle(.plain)
+        }.buttonStyle(BudgetPressStyle())
     }
 
     private var detailFields: some View {
@@ -362,7 +359,7 @@ struct CategoryReview: View {
                                     .font(.subheadline.weight(.semibold))
                                 Image(systemName: "chevron.right").font(.caption)
                             }.frame(minHeight: 44)
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(BudgetPressStyle())
                         if group.payments.count == 1, let first = group.payments.first {
                             Text(first.date.formatted(date: .abbreviated, time: .omitted))
                                 .font(.caption).foregroundStyle(theme.muted)
@@ -445,7 +442,7 @@ struct RecentMerchants: View {
                             }
                                 .font(.subheadline).padding(.horizontal, 12).frame(minHeight: 44)
                                 .background(theme.background, in: Capsule())
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(BudgetPressStyle())
                     }
                 }
             }
@@ -466,7 +463,7 @@ struct QuickCategories: View {
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .foregroundStyle(selected == name ? Color.white : theme.ink)
                         .background(selected == name ? theme.deep : theme.surface, in: RoundedRectangle(cornerRadius: 12))
-                }.buttonStyle(.plain).accessibilityAddTraits(selected == name ? .isSelected : [])
+                }.buttonStyle(BudgetPressStyle()).accessibilityAddTraits(selected == name ? .isSelected : [])
             }
         }
     }
@@ -474,12 +471,17 @@ struct QuickCategories: View {
 
 /// Use the same short response for tabs, editors and local mode switches.
 struct BudgetPressStyle: ButtonStyle {
+    var minimumWidth: CGFloat = 44
+    @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .frame(minWidth: minimumWidth, minHeight: 44)
+            .contentShape(Rectangle())
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
-            .opacity(configuration.isPressed ? 0.76 : 1)
+            .opacity(enabled ? (configuration.isPressed ? 0.76 : 1) : 0.42)
+            .foregroundColor(configuration.role == .destructive ? .red : nil)
             .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: configuration.isPressed)
     }
 }
@@ -550,7 +552,7 @@ struct EditorPage<Content: View>: View {
             .frame(maxWidth: 615)
         }
         .foregroundStyle(theme.ink)
-        .tint(theme.gold)
+        .budgetInputs(theme)
         .background(theme.background.ignoresSafeArea())
     }
 
@@ -559,7 +561,7 @@ struct EditorPage<Content: View>: View {
             Image(systemName: icon).font(.subheadline.weight(.semibold))
                 .frame(width: 44, height: 44)
                 .background(theme.surface, in: Circle())
-        }.buttonStyle(.plain).accessibilityLabel(label)
+        }.buttonStyle(BudgetPressStyle()).accessibilityLabel(label)
     }
 }
 
@@ -571,7 +573,7 @@ struct EditorPanel<Content: View>: View {
         VStack(alignment: .leading, spacing: 13, content: content)
             .padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .background(theme.surface, in: RoundedRectangle(cornerRadius: 18))
-            .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.border) }
+            .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(theme.border).allowsHitTesting(false) }
     }
 }
 
@@ -591,11 +593,11 @@ struct EditorChoices<Value: Hashable>: View {
                     withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { selection = value }
                 } label: {
                     Text(title).font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 42)
+                        .frame(maxWidth: .infinity, minHeight: 46)
                         .contentShape(Rectangle())
                         .background { SlidingHighlight(active: selected, namespace: highlight, color: theme.surface) }
                         .foregroundStyle(selected ? theme.ink : theme.muted)
-                }.buttonStyle(.plain)
+                }.buttonStyle(BudgetPressStyle())
                     .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }.padding(5).background(theme.border.opacity(0.65), in: RoundedRectangle(cornerRadius: 15))
@@ -655,13 +657,17 @@ struct CategoryGrid: View {
                 customEntry = true
             }.font(.subheadline.weight(.semibold))
         }
-        .alert("Custom category", isPresented: $customEntry) {
-            TextField("Category name", text: $newName)
-            Button("Use category") {
+        .sheet(isPresented: $customEntry) {
+            EditorPage(title: "Custom category", theme: theme, close: { customEntry = false },
+                       actionTitle: "Use category", action: {
                 let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !name.isEmpty { selection = name; search = "" }
-            }
-            Button("Cancel", role: .cancel) {}
+                guard !name.isEmpty else { return }
+                customEntry = false
+                selection = name
+                search = ""
+            }) {
+                TextField("Category name", text: $newName)
+            }.presentationDetents([.medium, .large])
         }
     }
 
@@ -681,7 +687,7 @@ struct CategoryGrid: View {
             .background(selected ? color.opacity(0.16) : theme.background.opacity(0.65),
                         in: RoundedRectangle(cornerRadius: 13))
             .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(selected ? color : Color.clear) }
-        }.buttonStyle(.plain)
+        }.buttonStyle(BudgetPressStyle())
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -694,17 +700,11 @@ struct AccountPicker: View {
         if let data = documents.first?.document, let backup = try? FinanceBackup(data: data) {
             let accounts = AccountBook(state: backup.state).accounts
             if !accounts.isEmpty {
-                HStack {
-                    Text("Account")
-                    Spacer()
-                    Picker("Account", selection: $selection) {
-                        Text("Unassigned").tag("")
-                        ForEach(accounts) { Text($0.name).tag($0.id) }
-                        if !selection.isEmpty && !accounts.contains(where: { $0.id == selection }) {
-                            Text("Previous account").tag(selection)
-                        }
-                    }.labelsHidden().pickerStyle(.menu)
-                }
+                let previous = !selection.isEmpty && !accounts.contains(where: { $0.id == selection })
+                let options = [("", "Unassigned")] + accounts.map { ($0.id, $0.name) }
+                BudgetChoice(title: "Account", selection: $selection,
+                             options: previous ? options + [(selection, "Previous account")] : options,
+                             icon: "wallet.bifold")
             }
         }
     }

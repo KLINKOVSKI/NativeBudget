@@ -400,11 +400,22 @@ struct RootView: View {
             QuickPlan(preferences: prefs, periodKey: key, ledger: monthly.map(\.value),
                       scheduled: pending, theme: theme, commit: persist)
         }
-        .alert("Monthly income plan", isPresented: $editingIncome) {
-            TextField("Amount in EUR", text: $incomeInput).keyboardType(.decimalPad)
-            Button("Cancel", role: .cancel) {}
-            Button("Save") { do { let value = try Money.cents(incomeInput); guard value >= 0 else { throw BudgetError.invalidAmount }; var p = prefs; p.income[key] = value; persist(p) } catch { message = error.localizedDescription } }
-        } message: { Text("Planned income is separate from received transactions.") }
+        .sheet(isPresented: $editingIncome) {
+            EditorPage(title: "Monthly income plan", theme: theme, close: { editingIncome = false },
+                       actionTitle: "Save", action: {
+                guard let value = try? Money.cents(incomeInput), value >= 0 else { return }
+                var updated = prefs
+                updated.income[key] = value
+                persist(updated)
+                editingIncome = false
+            }) {
+                TextField("Amount in EUR", text: $incomeInput).keyboardType(.decimalPad)
+                if (try? Money.cents(incomeInput)) ?? -1 < 0 {
+                    Text("Enter a positive amount or zero.").foregroundStyle(theme.negative)
+                }
+                Text("Planned income is separate from received transactions.").foregroundStyle(theme.muted)
+            }.presentationDetents([.medium, .large])
+        }
         .alert("Finance", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) { Button("OK") { message = nil } } message: { Text(message ?? "") }
         .task {
             if !period.contains(Date()) { shift(-1) }
@@ -438,7 +449,7 @@ struct RootView: View {
                     if tab == 2 { theme.deep.frame(height: 16) }
                 }
             }
-        }.background(theme.background)
+        }.background(theme.background).budgetInputs(theme)
     }
 
     private var plainHeader: some View {
@@ -458,18 +469,15 @@ struct RootView: View {
             } else if tab == 3 {
                 monthControl(light: true)
             } else {
-                Picker("Goals", selection: $goalPage.animation(motion)) {
-                    Text("Goals").tag(PlanningSection.goals)
-                    Text("Loans").tag(PlanningSection.loans)
-                    Text("Projection").tag(PlanningSection.projection)
-                }.pickerStyle(.segmented)
+                BudgetSegments("Goals", selection: $goalPage,
+                               options: [(.goals, "Goals"), (.loans, "Loans"), (.projection, "Projection")])
             }
         }
         .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 16)
         .foregroundStyle(.white)
         .background((tab == 4 ? theme.gold : tab == 3 && !statsIncome ? theme.negative : theme.deep).ignoresSafeArea(edges: .top))
     }
-    private func roundButton(_ icon: String, action: @escaping () -> Void) -> some View { Button(action:action) { Image(systemName:icon).font(.system(size:19,weight:.medium)).frame(width:38,height:38).background(Color.white.opacity(0.15),in:RoundedRectangle(cornerRadius:13)) }.buttonStyle(.plain).accessibilityLabel(icon == "plus" ? "Add transaction" : "Settings") }
+    private func roundButton(_ icon: String, action: @escaping () -> Void) -> some View { Button(action:action) { Image(systemName:icon).font(.system(size:19,weight:.medium)).frame(width:46,height:46).background(Color.white.opacity(0.15),in:RoundedRectangle(cornerRadius:13)) }.buttonStyle(BudgetPressStyle()).accessibilityLabel(icon == "plus" ? "Add transaction" : "Settings") }
     private var budgetHeader: some View {
         VStack(spacing: 12) {
             HStack(spacing: 8) {
@@ -496,7 +504,7 @@ struct RootView: View {
                               systemImage: ["calendar", "chart.pie", "chart.line.uptrend.xyaxis"][index])
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1).minimumScaleFactor(0.7)
-                            .frame(maxWidth: .infinity).frame(minHeight: 42)
+                            .frame(maxWidth: .infinity).frame(minHeight: 46)
                             .foregroundStyle(selected ? theme.deep : Color.white)
                             .contentShape(Rectangle())
                             .background {
@@ -511,10 +519,10 @@ struct RootView: View {
                 Button { editingPeriod = true } label: {
                     Label(periodRange.formatted(.interval.day().month(.abbreviated)), systemImage: "chevron.down")
                         .font(.caption.weight(.semibold)).padding(.horizontal, 13)
-                        .frame(minHeight: 34)
+                        .frame(minHeight: 46)
                         .background(.white.opacity(0.13), in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BudgetPressStyle())
                 .accessibilityHint("Change the budget period start day")
             }
         }
@@ -532,7 +540,7 @@ struct RootView: View {
                 .frame(maxWidth: .infinity)
             Button { shift(1, by: .year) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
                 .accessibilityLabel("Next year")
-        }.buttonStyle(.plain)
+        }.buttonStyle(BudgetPressStyle())
     }
     private var periodRange: Range<Date> {
         let inclusiveEnd = period.calendar.date(byAdding: .day, value: -1, to: period.end) ?? period.end
@@ -548,10 +556,10 @@ struct RootView: View {
                     .id(key).transition(slide(monthForward))
             }.frame(maxWidth: .infinity).clipped()
             Button { shift(1) } label: { HStack(spacing:4) { Text(Calendar.current.date(byAdding:.month,value:1,to:month)?.formatted(.dateTime.month(.abbreviated)) ?? ""); Image(systemName:"chevron.right") }.font(.caption.weight(.semibold)).frame(maxWidth:.infinity) }.foregroundStyle(light ? .white.opacity(0.65) : theme.muted)
-        }.buttonStyle(.plain)
+        }.buttonStyle(BudgetPressStyle())
     }
     private var bottomNav: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 0) {
             ForEach([4, 0, 1, 2, 3], id: \.self) { index in
                 let selected = tab == index
                 Button {
@@ -566,15 +574,15 @@ struct RootView: View {
                         Text(["Goals", "Activity", "Budget", "Stats", "Wealth"][index])
                             .font(.caption.weight(selected ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.7)
                     }.foregroundStyle(selected ? theme.gold : theme.muted)
-                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .frame(maxWidth: .infinity, minHeight: 58).contentShape(Rectangle())
                 }.buttonStyle(BudgetPressStyle()).accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(.horizontal, 11).padding(.vertical, 6)
+        .padding(.horizontal, 4).padding(.vertical, 2)
         .background(theme.surface.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Rectangle().fill(theme.border).frame(height: 1) }
     }
-    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View { VStack(alignment:.leading,spacing:12,content:content).padding(14).frame(maxWidth:.infinity,alignment:.leading).background(theme.surface,in:RoundedRectangle(cornerRadius:20)).overlay(RoundedRectangle(cornerRadius:20).strokeBorder(theme.border,lineWidth:1)) }
+    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View { VStack(alignment:.leading,spacing:12,content:content).padding(14).frame(maxWidth:.infinity,alignment:.leading).background(theme.surface,in:RoundedRectangle(cornerRadius:20)).overlay(RoundedRectangle(cornerRadius:20).strokeBorder(theme.border,lineWidth:1).allowsHitTesting(false)) }
     private func heading(_ name: String, _ amount: Int64? = nil) -> some View { HStack { Text(name).font(.system(size:17,weight:.bold)); Spacer(); if let amount { Text(Money.format(amount)).font(.system(size:18,weight:.heavy)).lineLimit(1).minimumScaleFactor(0.6) } }.padding(.horizontal,10) }
     private func metric(_ name: String, _ value: Int64, _ color: Color) -> some View { VStack(alignment:.leading,spacing:5) { Text(name).font(.caption2.weight(.medium)).foregroundStyle(theme.muted).lineLimit(1).minimumScaleFactor(0.7); Text(Money.format(value)).monospacedDigit().contentTransition(.numericText(value: Double(value))).animation(motion, value: value).font(.system(size:17,weight:.heavy)).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.5) }.padding(9).frame(maxWidth:.infinity,alignment:.leading).background(theme.background,in:RoundedRectangle(cornerRadius:12)) }
     private var ringParts: [RingPart] {
@@ -623,7 +631,7 @@ struct RootView: View {
             let angle = (sum + fraction / 2) * 2 * Double.pi
             sum += fraction
             let point = CGPoint(x: sin(angle) * 109, y: -cos(angle) * 109)
-            if seen.allSatisfy({ hypot($0.x - point.x, $0.y - point.y) > 40 }) {
+            if seen.allSatisfy({ max(abs($0.x - point.x), abs($0.y - point.y)) >= 46 }) {
                 positions[part.id] = point
                 seen.append(point)
             }
@@ -639,7 +647,7 @@ struct RootView: View {
                             .frame(width: 32, height: 32).background(part.color, in: Circle())
                             .overlay(Circle().stroke(theme.surface, lineWidth: 2))
                             .scaleEffect(selectedRing == part.id && !reduceMotion ? 1.12 : 1)
-                            .frame(width: 40, height: 40).contentShape(Circle())
+                            .frame(width: 46, height: 46).contentShape(Rectangle())
                     }.buttonStyle(BudgetPressStyle())
                         .accessibilityLabel(part.name).accessibilityValue(Money.format(part.value))
                         .offset(x: point.x, y: point.y)
@@ -704,7 +712,7 @@ struct RootView: View {
                                 Label(part.name, systemImage: categoryIcon(part.name, kind: part.id == "free" || part.id == "savings" ? .savings : .expense))
                                     .font(.caption.bold()).padding(.horizontal, 12).frame(minHeight: 44)
                                     .background(part.color.opacity(selectedRing == part.id ? 0.3 : 0.12), in: Capsule())
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(BudgetPressStyle())
                         }
                     }
                 }
@@ -769,7 +777,7 @@ struct RootView: View {
                 }.lineLimit(1).minimumScaleFactor(0.55)
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(theme.muted)
             }.padding(.vertical, 6)
-        }.buttonStyle(.plain)
+        }.buttonStyle(BudgetPressStyle())
     }
     private var budget: some View {
         VStack(alignment:.leading,spacing:16) {
@@ -802,10 +810,10 @@ struct RootView: View {
                             .foregroundStyle(theme.positive)
                         Image(systemName: "chevron.right").font(.caption)
                     }
-                }.buttonStyle(.plain)
+                }.buttonStyle(BudgetPressStyle())
                 if tracking {
                     ForEach(monthly.filter { $0.kindRaw == EntryKind.income.rawValue }) { entry in
-                        Button { editEntry = entry } label: { EntryRow(entry: entry) }.buttonStyle(.plain)
+                        Button { editEntry = entry } label: { EntryRow(entry: entry) }.buttonStyle(BudgetPressStyle())
                     }
                     ForEach(pending.filter { $0.kind == .income }) { occurrenceRow($0) }
                 } else {
@@ -834,7 +842,7 @@ struct RootView: View {
                     Text("These entries increase your remaining balance. Tap an entry to change it to a purchase.")
                         .font(.subheadline).foregroundStyle(theme.muted)
                     ForEach(credits) { entry in
-                        Button { editEntry = entry } label: { EntryRow(entry: entry) }.buttonStyle(.plain)
+                        Button { editEntry = entry } label: { EntryRow(entry: entry) }.buttonStyle(BudgetPressStyle())
                     }
                     if credits.contains(where: { $0.source == "csv" }) {
                         Button("Review CSV purchase sign") { showWallet = true }
@@ -873,7 +881,7 @@ struct RootView: View {
         Button(action: showToday) {
             Text("Today").font(.subheadline.weight(.semibold)).padding(.horizontal, 12)
                 .frame(minHeight: 44)
-        }.buttonStyle(.plain).foregroundStyle(theme.gold)
+        }.buttonStyle(BudgetPressStyle()).foregroundStyle(theme.gold)
     }
 
     private var calendarActivity: [Date: CalendarDayActivity] {
@@ -933,11 +941,11 @@ struct RootView: View {
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity, alignment: .leading).padding(13)
                     .background(theme.background, in: RoundedRectangle(cornerRadius: 12))
-            }.buttonStyle(.plain)
+            }.buttonStyle(BudgetPressStyle())
             if !activity.recorded.isEmpty {
                 calendarDayTotal("Recorded net", cents: activity.recordedNet, icon: "checkmark.circle.fill")
                 ForEach(activity.recorded) { entry in
-                    Button { editEntry = entry } label: { EntryRow(entry: entry) }.buttonStyle(.plain)
+                    Button { editEntry = entry } label: { EntryRow(entry: entry) }.buttonStyle(BudgetPressStyle())
                 }
             }
             if !activity.scheduled.isEmpty {
@@ -972,7 +980,7 @@ struct RootView: View {
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption)
                         }.frame(minHeight: 44)
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(BudgetPressStyle())
                 }
             }
         }.presentationDetents([.medium, .large])
@@ -994,7 +1002,7 @@ struct RootView: View {
                 Button { openRule(.income, start: selected) } label: {
                     Label("Recurring income", systemImage: "plus.circle.fill").foregroundStyle(theme.positive)
                 }
-            }.font(.subheadline.bold()).buttonStyle(.plain).frame(minHeight: 44)
+            }.font(.subheadline.bold()).buttonStyle(BudgetPressStyle()).frame(minHeight: 44)
             Divider()
             recurringRuleSection(.expense, title: "Recurring expenses", addTitle: "Add recurring expense",
                                  icon: "arrow.up.right.circle")
@@ -1026,23 +1034,31 @@ struct RootView: View {
     }
 
     private func recurringRuleRow(_ rule: RecurringRule) -> some View {
-        Button { editingRule = rule } label: {
+        VStack(spacing: 4) {
+            Button { editingRule = rule } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(rule.name).font(.subheadline.weight(.semibold))
+                        Text(rule.pattern.active ? "\(rule.pattern.frequency.title) · \(rule.category)" : "Paused · \(rule.category)")
+                            .font(.caption).foregroundStyle(theme.muted)
+                    }
+                    Spacer()
+                    Text(Money.format(rule.cents)).font(.subheadline.weight(.bold))
+                        .foregroundStyle(rule.kindRaw == EntryKind.income.rawValue ? theme.positive : theme.ink)
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(theme.muted)
+                }.padding(.vertical, 4)
+            }.buttonStyle(BudgetPressStyle())
             HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(rule.name).font(.subheadline.weight(.semibold))
-                    Text(rule.pattern.active ? "\(rule.pattern.frequency.title) · \(rule.category)" : "Paused · \(rule.category)")
-                        .font(.caption).foregroundStyle(theme.muted)
-                }
+                Button(rule.pattern.active ? "Pause" : "Resume",
+                       systemImage: rule.pattern.active ? "pause.circle" : "play.circle") {
+                    toggleSchedule(rule)
+                }.foregroundStyle(theme.gold)
                 Spacer()
-                Text(Money.format(rule.cents)).font(.subheadline.weight(.bold))
-                    .foregroundStyle(rule.kindRaw == EntryKind.income.rawValue ? theme.positive : theme.ink)
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(theme.muted)
-            }.padding(.vertical, 4)
-        }.buttonStyle(.plain)
-            .contextMenu {
-                Button(rule.pattern.active ? "Pause schedule" : "Resume schedule") { toggleSchedule(rule) }
-                Button("Delete schedule", role: .destructive) { deletingRule = rule }
-            }
+                Button(role: .destructive) { deletingRule = rule } label: {
+                    Image(systemName: "trash").frame(width: 46, height: 44)
+                }.accessibilityLabel("Delete schedule")
+            }.font(.subheadline.weight(.medium))
+        }
     }
 
     private func toggleSchedule(_ rule: RecurringRule) {
@@ -1089,7 +1105,7 @@ struct RootView: View {
             }
             .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(active ? theme.gold : .clear) }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BudgetPressStyle(minimumWidth: 0))
         .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).day().month(.wide).year()))
         .accessibilityValue(activity.isEmpty ? "No activity" :
             "Recorded \(Money.format(activity.recordedNet)), scheduled \(Money.format(activity.scheduledNet))")
@@ -1115,7 +1131,7 @@ struct RootView: View {
                             Text(Money.format(net)).bold().foregroundStyle(net < 0 ? theme.negative : theme.positive)
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(theme.muted)
                         }.frame(minHeight: 44)
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(BudgetPressStyle())
                     if index < 12 { Divider() }
                 }
             }
@@ -1241,10 +1257,7 @@ struct RootView: View {
                 }
             }
             monthControl()
-            Picker("Activity", selection: $activityMode) {
-                Text("History").tag(false)
-                Text("Upcoming").tag(true)
-            }.pickerStyle(.segmented)
+            BudgetSegments("Activity", selection: $activityMode, options: [(false, "History"), (true, "Upcoming")])
             if activityMode {
                 upcomingCard
             } else {
@@ -1258,23 +1271,20 @@ struct RootView: View {
                                 Image(systemName: "chevron.right").foregroundStyle(theme.muted)
                             }
                         }
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(BudgetPressStyle())
                 }
                 card {
                     HStack {
                         metric("Income", total(.income), theme.positive)
                         metric("Expenses", total(.expense), theme.negative)
                     }
-                    TextField("Search transactions", text: $search).textFieldStyle(.roundedBorder)
+                    TextField("Search transactions", text: $search)
                     HStack {
-                        Picker("Type", selection: $activityType) {
-                            Text("All types").tag("")
-                            ForEach(EntryKind.allCases) { Text($0.title).tag($0.rawValue) }
-                        }
-                        Picker("Category", selection: $activityCategory) {
-                            Text("All categories").tag("")
-                            ForEach(categories, id: \.self) { Text($0).tag($0) }
-                        }
+                        BudgetChoice(title: "Type", selection: $activityType,
+                                     options: [("", "All types")] + EntryKind.allCases.map { ($0.rawValue, $0.title) },
+                                     icon: "arrow.up.arrow.down")
+                        BudgetChoice(title: "Category", selection: $activityCategory,
+                                     options: [("", "All categories")] + categories.map { ($0, $0) })
                     }
                     Button("Apple Pay & imports", systemImage: "square.and.arrow.down") { showWallet = true }
                     Button("Reimbursements") { planningSection = .debts }
@@ -1287,14 +1297,16 @@ struct RootView: View {
                 else {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(filtered) { entry in
-                            Button { editEntry = entry } label: {
-                                EntryRow(entry: entry, filter: activityCategory)
-                            }.buttonStyle(.plain)
-                                .contextMenu {
-                                    Button("Repeat transaction", systemImage: "arrow.clockwise") {
-                                        repeatEntry = entry.value
-                                    }
-                                }
+                            HStack(spacing: 0) {
+                                Button { editEntry = entry } label: {
+                                    EntryRow(entry: entry, filter: activityCategory)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }.buttonStyle(BudgetPressStyle())
+                                Button { repeatEntry = entry.value } label: {
+                                    Image(systemName: "arrow.clockwise").foregroundStyle(theme.gold)
+                                        .frame(width: 46, height: 50)
+                                }.accessibilityLabel("Repeat transaction")
+                            }
                             Divider()
                         }
                     }
@@ -1360,13 +1372,8 @@ struct RootView: View {
             CategoryTotal(name: $0.key, cents: $0.value.reduce(0) { $0 + $1.cents })
         }.sorted { $0.cents > $1.cents }
         return VStack(alignment: .leading, spacing: 14) {
-            Picker("Measure", selection: $statsIncome) {
-                Text("Expenses").tag(false)
-                Text("Income").tag(true)
-            }.pickerStyle(.segmented)
-            Picker("Range", selection: $statsRange) {
-                ForEach(["7 days", "1M", "1Y", "All"], id: \.self) { Text($0) }
-            }.pickerStyle(.segmented)
+            BudgetSegments("Measure", selection: $statsIncome, options: [(false, "Expenses"), (true, "Income")])
+            BudgetSegments("Range", selection: $statsRange, options: ["7 days", "1M", "1Y", "All"].map { ($0, $0) })
             card {
                 heading(statsIncome ? "Recorded income" : "Net spending", spending.reduce(0) { $0 + $1.cents })
                 BudgetBars(points: bars, title: statsIncome ? "Income" : "Expenses", unit: unit,
@@ -1470,7 +1477,7 @@ struct RootView: View {
                     }
                     card { ForEach(scheduled) { occurrenceRow($0) }; if scheduled.isEmpty { Text("No scheduled payments.").foregroundStyle(theme.muted) } }
                 }.padding()
-            }.background(theme.background).navigationTitle(row.name).navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement:.cancellationAction) { Button("Done") { detailGroup = nil } }; ToolbarItem(placement:.primaryAction) { Button("Edit") { detailGroup = nil; DispatchQueue.main.asyncAfter(deadline:.now()+0.4) { editGroup = group } } } }
+            }.background(theme.background).budgetInputs(theme).navigationTitle(row.name).navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement:.cancellationAction) { Button("Done") { detailGroup = nil } }; ToolbarItem(placement:.primaryAction) { Button("Edit") { detailGroup = nil; DispatchQueue.main.asyncAfter(deadline:.now()+0.4) { editGroup = group } } } }
         }
     }
     private var periodEditor: some View {
@@ -1523,7 +1530,7 @@ struct RootView: View {
                             Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                         }
                     }
-                }.buttonStyle(.plain)
+                }.buttonStyle(BudgetPressStyle())
             }
         }
     }
@@ -1562,7 +1569,7 @@ struct RootView: View {
             close()
         })
     }
-    private var flowDetail: some View { NavigationStack { ScrollView { VStack(spacing:16) { Picker("Mode",selection:$tracking) { Text("Budget").tag(false);Text("Tracking").tag(true) }.pickerStyle(.segmented); WorkspaceFlow(parts:flowParts,source:tracking ? "Expected income" : "Planned income",income:tracking ? totals.expectedIncome : totals.plannedIncome,theme:theme).frame(minHeight:340); Text(tracking ? "Recorded spending and contributions only. Upcoming payments are excluded." : "Planned groups, savings and unallocated funds.").font(.caption).foregroundStyle(theme.muted) }.padding() }.background(theme.background).navigationTitle("Money flow").toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { showFlow = false } } } } }
+    private var flowDetail: some View { NavigationStack { ScrollView { VStack(spacing:16) { BudgetSegments("Mode", selection: $tracking, options: [(false, "Budget"), (true, "Tracking")]); WorkspaceFlow(parts:flowParts,source:tracking ? "Expected income" : "Planned income",income:tracking ? totals.expectedIncome : totals.plannedIncome,theme:theme).frame(minHeight:340); Text(tracking ? "Recorded spending and contributions only. Upcoming payments are excluded." : "Planned groups, savings and unallocated funds.").font(.caption).foregroundStyle(theme.muted) }.padding() }.background(theme.background).navigationTitle("Money flow").toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { showFlow = false } } } } }
     private func openSettingsDestination() {
         if openWalletWhenSettingsClose {
             openWalletWhenSettingsClose = false
@@ -1576,25 +1583,44 @@ struct RootView: View {
 
     private var settings: some View {
         NavigationStack {
-            Form {
-                Section("Appearance") {
-                    Picker("Theme", selection: $themeName) {
-                        ForEach(["Cream", "Forest", "Ocean", "Lavender", "Rose", "Dark"], id: \.self) { Text($0) }
+            BudgetForm {
+                Text("Appearance").font(.headline)
+                let themes = ["Cream", "Forest", "Ocean", "Lavender", "Rose", "Dark"]
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 10) {
+                    ForEach(themes, id: \.self) { name in
+                        let sample = WorkspaceTheme.named(name)
+                        Button { themeName = name } label: {
+                            VStack(spacing: 8) {
+                                Image(systemName: name == themeName ? "checkmark.circle.fill" : "circle.fill")
+                                    .font(.title2).foregroundStyle(sample.header)
+                                Text(name).font(.caption.bold()).foregroundStyle(sample.ink)
+                            }.frame(maxWidth: .infinity, minHeight: 80)
+                                .background(sample.background, in: RoundedRectangle(cornerRadius: 16))
+                                .overlay { RoundedRectangle(cornerRadius: 16).stroke(themeName == name ? theme.gold : theme.border) }
+                        }.accessibilityAddTraits(themeName == name ? .isSelected : [])
                     }
+                }
+                Group {
                     Toggle("Haptic feedback", isOn: $haptics)
-                    Stepper("Period start day: \(startDay)", value: $startDay, in: 1...31)
-                    Stepper(prefs.salaryDay.map { "Salary day: \($0)" } ?? "Salary unscheduled",
+                    BudgetCounter("Period start day: \(startDay)", value: $startDay, in: 1...31)
+                    BudgetCounter(prefs.salaryDay.map { "Salary day: \($0)" } ?? "Salary unscheduled",
                             value: Binding(get: { prefs.salaryDay ?? 0 }, set: { day in
                                 var updated = prefs
                                 updated.salaryDay = day == 0 ? nil : day
                                 persist(updated)
                             }), in: 0...31)
                 }
-                Section {
-                    Button("Apple Pay & imports") { openWalletWhenSettingsClose = true; showSettings = false }
-                    Button("Backups & export") { openBackupsWhenSettingsClose = true; showSettings = false }
-                    NavigationLink("Merchant rules") { MerchantRulesView() }
+                Divider()
+                Button { openWalletWhenSettingsClose = true; showSettings = false } label: {
+                    BudgetLinkLabel(title: "Apple Pay & imports", icon: "wallet.bifold")
                 }
+                Button { openBackupsWhenSettingsClose = true; showSettings = false } label: {
+                    BudgetLinkLabel(title: "Backups & export", icon: "square.and.arrow.up")
+                }
+                NavigationLink { MerchantRulesView() } label: {
+                    BudgetLinkLabel(title: "Merchant rules", icon: "tag")
+                }
+                Divider()
                 Section("Storage") {
                     if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BudgetStore.group) == nil {
                         Text("Private device storage. Widget data sharing requires App Group signing.")
@@ -1656,7 +1682,7 @@ struct RootView: View {
                         Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                     }
                 }
-            }.buttonStyle(.plain)
+            }.buttonStyle(BudgetPressStyle())
         }
         .sheet(isPresented: $showPaymentSetup) {
             NavigationStack {
@@ -1722,7 +1748,7 @@ struct RootView: View {
     }
 
     private var paymentSetup: some View {
-        List {
+        BudgetForm {
             Section("One-time setup in Shortcuts") {
                 if #available(iOS 27.0, *) {
                     Label("In Library → Automation, tap +. In the editor, choose Automation → Wallet and select the cards to track.", systemImage: "1.circle")
@@ -1864,7 +1890,7 @@ private struct GroupEditor: View {
     private var appearance: some View {
         EditorPanel(theme: theme) {
             Text("Color and icon").font(.headline)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 39))]) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 46))]) {
                 ForEach(palette.indices, id: \.self) { index in
                     Button { group.colorIndex = index } label: {
                         Circle().fill(palette[index]).frame(width: 29, height: 29)
@@ -1872,20 +1898,20 @@ private struct GroupEditor: View {
                                 if group.colorIndex == index {
                                     Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(.white)
                                 }
-                            }.frame(width: 40, height: 44)
-                    }.buttonStyle(.plain).accessibilityLabel(Self.colorNames[index])
+                            }.frame(width: 46, height: 46)
+                    }.buttonStyle(BudgetPressStyle()).accessibilityLabel(Self.colorNames[index])
                         .accessibilityAddTraits(group.colorIndex == index ? .isSelected : [])
                 }
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 42))]) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 46))]) {
                 ForEach(Self.icons.keys.sorted(), id: \.self) { key in
                     let selected = (group.icon ?? "grid") == key
                     Button { group.icon = key } label: {
                         Image(systemName: Self.icons[key] ?? "tag")
-                            .frame(width: 42, height: 44)
+                            .frame(width: 46, height: 46)
                             .background(selected ? theme.gold.opacity(0.22) : theme.background,
                                         in: RoundedRectangle(cornerRadius: 12))
-                    }.buttonStyle(.plain).accessibilityLabel(key.capitalized)
+                    }.buttonStyle(BudgetPressStyle()).accessibilityLabel(key.capitalized)
                         .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
@@ -2126,7 +2152,7 @@ private struct QuickPlan: View {
                     }.padding()
                 }.scrollDismissesKeyboard(.interactively)
             }
-            .background(theme.background).foregroundStyle(theme.ink)
+            .background(theme.background).foregroundStyle(theme.ink).budgetInputs(theme)
             .navigationTitle("Monthly amounts").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
