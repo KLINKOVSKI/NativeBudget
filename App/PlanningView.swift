@@ -254,7 +254,7 @@ struct PlanningView: View {
             }
             let actual = Double(matching.reduce(Int64(0)) { $0 + $1.cents }) / 100
             progress(actual, target: amount("budget"))
-            Text("\(euro(amount("budget") - actual)) remaining · \(matching.count) payments").font(.caption)
+            Text("\(euro(amount("budget") - actual)) remaining · \(matching.count) \(matching.count == 1 ? "payment" : "payments")").font(.caption)
         case .projection: EmptyView()
         }
     }
@@ -329,7 +329,8 @@ struct PlanningView: View {
             EditorPanel(theme: WorkspaceTheme.named(projectionTheme)) {
                 Text("WEALTH EVOLUTION").font(.caption.bold()).tracking(0.8)
                 projectionChart(values, low: scenario(max(-99, annual - 2)), high: scenario(annual + 2), baseline: baseline)
-                Text("Shaded range ±2 percentage points · Dashed line at 0% return").font(.caption).foregroundStyle(.secondary)
+                Text("Shading ±2 percentage points  ·  Dashed line 0%").font(.caption2).foregroundStyle(.secondary)
+                    .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                 if let selectedYear, values.indices.contains(selectedYear) {
                     LabeledContent("Year \(selectedYear)", value: euro(values[selectedYear]))
                         .font(.subheadline.bold()).monospacedDigit()

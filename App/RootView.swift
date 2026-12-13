@@ -660,11 +660,11 @@ struct RootView: View {
     }
     private var yearControl: some View {
         HStack {
-            Button { shift(-1, by: .year) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+            Button { shift(-1, by: .year) } label: { Image(systemName: "chevron.left").foregroundStyle(Color.white).frame(width: 44, height: 44) }
                 .accessibilityLabel("Previous year")
             Text(month.formatted(.dateTime.year())).font(.system(.title2, design: .rounded, weight: .bold))
                 .frame(maxWidth: .infinity)
-            Button { shift(1, by: .year) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
+            Button { shift(1, by: .year) } label: { Image(systemName: "chevron.right").foregroundStyle(Color.white).frame(width: 44, height: 44) }
                 .accessibilityLabel("Next year")
         }.buttonStyle(BudgetPressStyle())
     }
@@ -1061,7 +1061,7 @@ struct RootView: View {
 
     private var todayButton: some View {
         Button(action: showToday) {
-            Text("Today").font(.subheadline.weight(.semibold)).padding(.horizontal, 12)
+            Text("Today").font(.subheadline.weight(.semibold)).foregroundStyle(Color.white).padding(.horizontal, 12)
                 .frame(minHeight: 44)
         }.buttonStyle(BudgetPressStyle()).foregroundStyle(.white)
     }
@@ -1791,8 +1791,14 @@ struct RootView: View {
                 }.foregroundStyle(statsIncome ? theme.positive : theme.negative)
                 if statsRange != "All" { comparison(start: start, total: sum, groups: groups, trips: trips) }
                 if spending.isEmpty {
-                    ContentUnavailableView(statsIncome ? "No income this period" : "No expenses this period",
-                                           systemImage: "chart.bar")
+                    VStack(spacing: 14) {
+                        Image(systemName: statsIncome ? "banknote" : "receipt")
+                            .font(.system(size: 48, weight: .light))
+                            .foregroundStyle(statsIncome ? theme.positive : theme.negative)
+                            .rotationEffect(.degrees(-6))
+                        Text(statsIncome ? "No income this period" : "No expenses this period")
+                            .font(.headline)
+                    }.frame(maxWidth: .infinity, minHeight: 196)
                 } else {
                     BudgetBars(points: bars, title: statsIncome ? "Income" : "Expenses", unit: unit,
                                theme: theme, income: statsIncome, onSelect: { statsSelection = $0 })
@@ -1817,22 +1823,24 @@ struct RootView: View {
                     }
                 }
             }
-            card {
-                if statsIncome { Text("By category").font(.headline) }
-                else { BudgetSegments("Breakdown", selection: $statsGrouped, options: [(true, "Group"), (false, "Category")]) }
-                if positive.isEmpty { Text(statsIncome ? "No income this period" : "No positive spending this period").foregroundStyle(theme.muted) }
-                else {
-                    AllocationMap(parts: positive, theme: theme)
+            if !spending.isEmpty {
+                card {
+                    if statsIncome { Text("By category").font(.headline) }
+                    else { BudgetSegments("Breakdown", selection: $statsGrouped, options: [(true, "Group"), (false, "Category")]) }
+                    if positive.isEmpty { Text(statsIncome ? "No income this period" : "No positive spending this period").foregroundStyle(theme.muted) }
+                    else {
+                        AllocationMap(parts: positive, theme: theme)
+                    }
+                    ForEach(categories) { item in LabeledContent(item.name, value: Money.format(item.cents)) }
                 }
-                ForEach(categories) { item in LabeledContent(item.name, value: Money.format(item.cents)) }
-            }
-            card {
-                Text(statsIncome ? "Income sources" : "Top merchants").font(.headline)
-                ForEach(Array(merchants.prefix(8))) { item in
-                    LabeledContent(item.name, value: Money.format(item.cents)).font(.subheadline)
+                card {
+                    Text(statsIncome ? "Income sources" : "Top merchants").font(.headline)
+                    ForEach(Array(merchants.prefix(8))) { item in
+                        LabeledContent(item.name, value: Money.format(item.cents)).font(.subheadline)
+                    }
                 }
             }
-            if !statsScope.active {
+            if !statsScope.active && !spending.isEmpty {
                 weeklyCard
                 historyCard
             }
