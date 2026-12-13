@@ -64,7 +64,7 @@ jobs:
           plutil -insert keychain-access-groups.0 -string XXXXXXXXXX.org.example.nativebudget "$ENT"
           for target in "$APP/PlugIns/BudgetWidget.appex" "$APP"; do
             codesign --force --sign - --timestamp=none --entitlements "$ENT" "$target"
-            codesign -d --entitlements - "$target" | plutil -extract keychain-access-groups.0 raw - | grep -Fx XXXXXXXXXX.org.example.nativebudget
+            codesign -d --entitlements - --xml "$target" | plutil -extract keychain-access-groups.0 raw - | grep -Fx XXXXXXXXXX.org.example.nativebudget
           done
           ditto -c -k --keepParent "$RUNNER_TEMP/ipa/Payload" "$PWD/dist/NativeBudget-widget.ipa"
       - uses: actions/upload-artifact@v4
