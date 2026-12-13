@@ -71,7 +71,14 @@ Observed in Kakeibo on the emulator with a test ledger. These are reference beha
 - Goals, loans and projections are inline. Activity has cash tiles, three quick actions, and filtered totals that count only the selected split. Initial monthly setup has a live remaining ring. Calendar and Forecast use cash when available. Stats offers seven days, a period, a year or all transactions.
 - Still pending on iPhone are gesture timing, keyboard and VoiceOver checks, backup round trips with real data and compact layouts. The chart artwork and onboarding are native interpretations. Transfer history editing, recurring transfers, pay-later and trip assignment during entry remain gaps. Forecast assumes pending items affect cash until recorded. Check assigned and unassigned confirmations separately.
 
+## Second account follow-up
+
+- Activity used to hide non-cash accounts even when created from that screen. Both account grids now list all groups. Only Everyday and Credit feed the cash header.
+- Account saves reuse a draft ID on retry and read the row through a fresh SwiftData context before dismissing. A confirmation identifies the saved account. Regression coverage creates, serializes, reloads and edits two accounts. Verify both tabs and relaunch on device.
+
 ## Verification
+
+- [Five-tab build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49093078798) passed the core suite, Xcode app and widget build, and unsigned IPA packaging. New tests cover account opening dates, unassigned purchases, transfers, future income, refunds, split filters and zero-amount validation. Verified the downloaded ZIP against the GitHub SHA-256 digest and checked both executables inside the IPA. Sideloading and iPhone interaction checks remain pending.
 
 - [Interactive charts and navigation build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49017854552) passed core tests, Xcode compilation and unsigned IPA packaging. Verified the artifact checksum and both app and widget binaries. The motion and layout still need iPhone testing.
 

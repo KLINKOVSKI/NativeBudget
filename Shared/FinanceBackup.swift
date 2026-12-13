@@ -100,6 +100,21 @@ struct FinanceBackup {
         csv = ""
     }
 
+    mutating func saveAccount(_ account: AccountBook.Account) throws {
+        guard state["accounts"] == nil || state["accounts"] is [[String: Any]] else {
+            throw BudgetError.invalidCSV("Could not read the existing accounts. Your data is unchanged.")
+        }
+        var rows = state["accounts"] as? [[String: Any]] ?? []
+        let index = rows.firstIndex { $0["id"] as? String == account.id }
+        var row = index.map { rows[$0] } ?? ["id": account.id]
+        row["name"] = account.name
+        row["nativeType"] = account.type
+        row["opening"] = Double(account.opening) / 100
+        row["start"] = account.start
+        if let index { rows[index] = row } else { rows.append(row) }
+        state["accounts"] = rows
+    }
+
     var purchaseSign: Int { Self.number(state["purchaseSign"]) == -1 ? -1 : 1 }
 
     func encoded() throws -> Data {

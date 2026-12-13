@@ -69,7 +69,28 @@ import Foundation
         precondition((try? Money.transactionCents("0", kind: .expense, refund: false)) == nil)
     }
 
+    static func testSavingMultipleAccounts() throws {
+        var backup = FinanceBackup()
+        let first = AccountBook.Account(id: UUID().uuidString, name: "Checking", type: "Everyday",
+                                        opening: 12345, start: "2026-01")
+        let second = AccountBook.Account(id: UUID().uuidString, name: "Reserve", type: "Savings",
+                                         opening: 5000, start: "2026-01")
+        try backup.saveAccount(first)
+        backup = try FinanceBackup(data: backup.encoded())
+        try backup.saveAccount(second)
+        backup = try FinanceBackup(data: backup.encoded())
+        let book = AccountBook(state: backup.state)
+        let day = CSVImport.walletDate("2026-02-01")!
+        precondition(book.accounts.map(\.id) == [first.id, second.id])
+        precondition(book.total(on: day) == 17345 && book.total(on: day, cashOnly: true) == 12345)
+        try backup.saveAccount(.init(id: second.id, name: first.name, type: "Everyday", opening: 99, start: second.start))
+        let edited = AccountBook(state: try FinanceBackup(data: backup.encoded()).state)
+        precondition(edited.accounts.map(\.opening) == [12345, 99])
+        precondition(edited.total(on: day, cashOnly: true) == 12444)
+    }
+
     static func main() throws {
+        try testSavingMultipleAccounts()
         testAccounts()
         testSpendingPlan()
         try testTrackingDirection()
