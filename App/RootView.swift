@@ -362,7 +362,7 @@ struct RootView: View {
         addRule = true
     }
     private var defaultDate: Date { period.contains(Date()) ? Date() : period.start }
-    var body: some View {
+    private var shell: some View {
         VStack(spacing: 0) {
             if tab == 2 { budgetHeader } else { plainHeader }
             ZStack(alignment: .top) {
@@ -372,6 +372,12 @@ struct RootView: View {
         }
         .background((tab == 2 ? theme.header : theme.background).ignoresSafeArea())
         .foregroundStyle(theme.ink).tint(theme.gold).preferredColorScheme(themeName == "Dark" ? .dark : .light)
+    }
+
+    // Keep presentation groups small so the unoptimized SwiftUI view value
+    // does not put the entire navigation tree on the launch stack.
+    private var accountPresentation: some View {
+        AnyView(shell)
         .sheet(item: $accountAction) { action in
             AccountSheet(action: action, didSave: { savedAccount = $0 }, book: book, theme: theme)
         }
@@ -391,12 +397,20 @@ struct RootView: View {
             get: { deletingRule != nil }, set: { if !$0 { deletingRule = nil } }), presenting: deletingRule) { rule in
             Button("Delete schedule", role: .destructive) { context.delete(rule); save() }
         } message: { _ in Text("Recorded transactions will stay in your history.") }
+    }
+
+    private var entryPresentation: some View {
+        AnyView(accountPresentation)
         .sheet(isPresented: $adding) { EntryEditor(date: entryDate, initialKind: entryKind, categoryHistory: categoryHistory) }
         .sheet(isPresented: $choosingDayEntry, onDismiss: openDayEntry) { dayEntryChooser }
         .sheet(item: $editEntry) { EntryEditor(date: $0.date, existing: $0, categoryHistory: categoryHistory) }
         .sheet(item: $repeatEntry) { EntryEditor(date: defaultDate, repeatFrom: $0, categoryHistory: categoryHistory) }
         .sheet(isPresented: $addRule) { RuleEditor(initialKind: ruleKind, initialDate: ruleStart, categoryHistory: categoryHistory) }
         .sheet(item: $editingRule) { RuleEditor(existing: $0, categoryHistory: categoryHistory) }
+    }
+
+    private var settingsPresentation: some View {
+        AnyView(entryPresentation)
         .sheet(isPresented: $showSettings, onDismiss: openSettingsDestination) { settings }
         .sheet(isPresented: $showWallet) { walletImports }
         .sheet(isPresented: $showBackups) {
@@ -406,6 +420,10 @@ struct RootView: View {
             if let managerDraft { groupEditor(managerDraft, onClose: { self.managerDraft = nil }) }
             else { groupsManager }
         }
+    }
+
+    private var planningPresentation: some View {
+        AnyView(settingsPresentation)
         .sheet(isPresented: $editingPeriod) { periodEditor }
         .sheet(item: $planningSection) { PlanningView(section: $0) }
         .sheet(isPresented: $showFlow) { flowDetail }
@@ -420,6 +438,10 @@ struct RootView: View {
                                initialCategory: group.categories.first ?? group.name, categoryHistory: categoryHistory)
                 }
         }
+    }
+
+    var body: some View {
+        AnyView(planningPresentation)
         .sheet(isPresented: $quickPlan) {
             QuickPlan(preferences: prefs, periodKey: key, ledger: monthly.map(\.value),
                       scheduled: pending, theme: theme, commit: persist)
@@ -458,11 +480,11 @@ struct RootView: View {
                     LazyVStack(alignment: .leading, spacing: 16) {
                         switch tab {
                         case 4: WealthPage(book: book, theme: theme, range: $wealthRange) { accountAction = $0 }
-                        case 0: goals
-                        case 1: activity
-                        case 3: stats
+                        case 0: AnyView(goals)
+                        case 1: AnyView(activity)
+                        case 3: AnyView(stats)
                         default:
-                            switch budgetView { case 0: calendarView; case 2: forecast; default: budget }
+                            switch budgetView { case 0: AnyView(calendarView); case 2: AnyView(forecast); default: AnyView(budget) }
                         }
                     }.padding(.horizontal, 15).padding(.bottom, 24).padding(.top, tab == 2 ? 0 : 10)
                         .frame(maxWidth: 760).frame(maxWidth: .infinity)
@@ -1545,6 +1567,30 @@ struct RootView: View {
             .onChange(of: statsIncome) { _, _ in statsSelection = nil }
     }
 
+    @State private var statsGrouped = true
+
+    private func comparison(start: Date, total: Int64) -> some View {
+        let previous: Date
+        let cal = period.calendar
+        switch statsRange {
+        case "7 days": previous = cal.date(byAdding: .day, value: -7, to: start) ?? start
+        case "1Y": previous = cal.date(byAdding: .year, value: -1, to: start) ?? start
+        default:
+            let priorMonth = cal.date(byAdding: .month, value: -1, to: month) ?? month
+            previous = WorkspacePeriod(month: priorMonth, startDay: startDay, calendar: cal).start
+        }
+        let prior = entries.filter {
+            $0.kindRaw == (statsIncome ? "income" : "expense") && $0.date >= previous && $0.date < start
+        }.reduce(Int64(0)) { $0 + $1.cents }
+        let change = total - prior
+        return HStack {
+            Image(systemName: change == 0 ? "equal" : change > 0 ? "arrow.up.right" : "arrow.down.right")
+            Text(Money.format(abs(change)) + " vs previous period")
+                .contentTransition(.numericText())
+        }.font(.subheadline.bold()).foregroundStyle(change == 0 ? theme.muted :
+            ((change > 0) == statsIncome ? theme.positive : theme.negative))
+    }
+
     private var stats: some View {
         let calendar = period.calendar
         let start = statsStart
@@ -1564,7 +1610,13 @@ struct RootView: View {
             let value = item.value
             return statsIncome ? [ExpenseSplit(category: value.category, subcategory: "", cents: value.cents)] : value.expenseContributions
         }
-        let categories = Dictionary(grouping: contributions, by: \.category)
+        let groups = prefs.groups
+        let categories = Dictionary(grouping: contributions) { part -> String in
+            if statsGrouped && !statsIncome {
+                return groups.first { $0.matches(.expense, part.category) }?.name ?? "Ungrouped"
+            }
+            return part.category.isEmpty ? "Uncategorized" : part.category
+        }
             .map { CategoryTotal(name: $0.key.isEmpty ? "Uncategorized" : $0.key, cents: $0.value.reduce(0) { $0 + $1.cents }) }
             .sorted { $0.cents > $1.cents }
         let positive = categories.filter { $0.cents > 0 }
@@ -1585,6 +1637,7 @@ struct RootView: View {
                         Text("average / day").font(.caption).foregroundStyle(theme.muted)
                     }
                 }.foregroundStyle(statsIncome ? theme.positive : theme.negative)
+                if statsRange != "All" { comparison(start: start, total: sum) }
                 if spending.isEmpty {
                     ContentUnavailableView(statsIncome ? "No income this period" : "No expenses this period",
                                            systemImage: "chart.bar")
@@ -1601,15 +1654,12 @@ struct RootView: View {
                     }
                 }
             }
-            heading("By category")
             card {
+                if statsIncome { Text("By category").font(.headline) }
+                else { BudgetSegments("Breakdown", selection: $statsGrouped, options: [(true, "Group"), (false, "Category")]) }
                 if positive.isEmpty { Text(statsIncome ? "No income this period" : "No positive spending this period").foregroundStyle(theme.muted) }
                 else {
-                    Chart(Array(positive.enumerated()), id: \.element.id) { index, item in
-                        SectorMark(angle: .value(statsIncome ? "Income" : "Expenses", item.cents), innerRadius: .ratio(0.68), angularInset: 1)
-                            .foregroundStyle(palette[index % palette.count])
-                    }.frame(height: 180)
-                        .budgetReveal(.ring, trigger: key + String(statsIncome) + statsRange)
+                    AllocationMap(parts: positive, theme: theme)
                 }
                 ForEach(categories) { item in LabeledContent(item.name, value: Money.format(item.cents)) }
             }
