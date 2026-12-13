@@ -625,3 +625,129 @@ enum CategoryCatalog {
         }
     }
 }
+
+/// Offsets from the chart center, clockwise from twelve o'clock.
+struct BudgetWheel {
+    enum Hit: Equatable { case center, sector(Int) }
+    let radius: CGFloat
+    let icons: [Int: CGPoint]
+    private let ends: [Double]
+
+    init(amounts: [Int64], showIcons: Bool) {
+        radius = showIcons ? 129 : 106
+        let total = amounts.reduce(0.0) { $0 + Double(max(0, $1)) }
+        var sum = 0.0
+        var stops: [Double] = []
+        var points: [Int: CGPoint] = [:]
+        for (index, amount) in amounts.enumerated() {
+            let value = Double(max(0, amount))
+            if showIcons && value > 0 {
+                let angle = (sum + value / 2) / total * 2 * Double.pi
+                let point = CGPoint(x: sin(angle) * 109, y: -cos(angle) * 109)
+                if points.values.allSatisfy({ hypot($0.x - point.x, $0.y - point.y) >= 46 }) {
+                    points[index] = point
+                }
+            }
+            sum += value
+            stops.append(total > 0 ? sum / total : 0)
+        }
+        ends = stops
+        icons = points
+    }
+
+    func hit(x: CGFloat, y: CGFloat) -> Hit? {
+        let distance = hypot(x, y)
+        guard distance <= radius, ends.last == 1 else { return nil }
+        if distance < 52 { return .center }
+        // Icons get a full fingertip beyond the chart. Inside the ring,
+        // respect even the smallest visible slice next to another icon.
+        if distance >= 92, let icon = icons.first(where: { hypot(x - $0.value.x, y - $0.value.y) <= 23 }) {
+            return .sector(icon.key)
+        }
+        let angle = Double(atan2(x, -y)) / (2 * Double.pi)
+        let fraction = angle < 0 ? angle + 1 : angle
+        return ends.firstIndex { fraction < $0 }.map(Hit.sector)
+    }
+}
+
+/// A single scale applies at the source, intermediate nodes and destinations.
+/// Label spacing is extra whitespace, never a change in ribbon thickness.
+struct MoneyFlow {
+    enum Branch: Int { case spending, saving, available }
+    struct Destination: Identifiable {
+        let id: String
+        let name: String
+        let amount: Int64
+        let branch: Branch
+        let colorIndex: Int
+    }
+    struct Band: Identifiable {
+        let item: Destination
+        var id: String { item.id }
+        let sourceY: CGFloat
+        let branchY: CGFloat
+        let targetY: CGFloat
+        let thickness: CGFloat
+        let rowHeight: CGFloat
+    }
+
+    let income: Int64
+    let credits: Int64
+    let gap: Int64
+    let destinations: [Destination]
+    var total: Int64 { income + credits + gap }
+
+    init(summary: WorkspaceTotals, tracking: Bool) {
+        let funds = tracking ? summary.expectedIncome : summary.plannedIncome
+        var returned: Int64 = 0
+        var used: Int64 = 0
+        var items: [Destination] = []
+        for row in summary.rows {
+            let amount = tracking ? row.actual : row.planned
+            if amount < 0 { returned -= amount }
+            guard amount > 0 else { continue }
+            used += amount
+            items.append(Destination(id: row.id, name: row.name, amount: amount,
+                                     branch: row.kind == .expense ? .spending : .saving,
+                                     colorIndex: row.colorIndex))
+        }
+        items.sort {
+            if $0.branch != $1.branch { return $0.branch.rawValue < $1.branch.rawValue }
+            return $0.amount > $1.amount
+        }
+        let balance = funds + returned - used
+        if balance > 0 {
+            items.append(Destination(id: "free", name: tracking ? "Not yet spent" : "Unallocated",
+                                     amount: balance, branch: .available, colorIndex: 0))
+        }
+        income = funds
+        credits = returned
+        gap = max(0, -balance)
+        destinations = items
+    }
+
+    func bands(span: CGFloat, minimumRow: CGFloat) -> [Band] {
+        guard total > 0 else { return [] }
+        let widths = destinations.map { span * CGFloat($0.amount) / CGFloat(total) }
+        let heights = widths.map { max(minimumRow, $0 + 10) }
+        var source = (heights.reduce(0, +) - span) / 2
+        var top: CGFloat = 0
+        var branchTop: CGFloat = 0
+        var result: [Band] = []
+        for index in destinations.indices {
+            let item = destinations[index]
+            if index == 0 || destinations[index - 1].branch != item.branch {
+                let group = destinations.indices.dropFirst(index).prefix { destinations[$0].branch == item.branch }
+                let padding = group.reduce(CGFloat.zero) { $0 + heights[$1] - widths[$1] }
+                branchTop = top + padding / 2
+            }
+            result.append(Band(item: item, sourceY: source, branchY: branchTop,
+                               targetY: top + (heights[index] - widths[index]) / 2,
+                               thickness: widths[index], rowHeight: heights[index]))
+            source += widths[index]
+            branchTop += widths[index]
+            top += heights[index]
+        }
+        return result
+    }
+}

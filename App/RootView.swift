@@ -197,7 +197,6 @@ struct RootView: View {
         withAnimation(motion) {
             tab = index
             selectedRing = nil
-            ringAngle = nil
         }
     }
 
@@ -298,7 +297,6 @@ struct RootView: View {
     @State private var reviewingCategories = false
     @State private var activityCategory = ""
     @State private var activityType = ""
-    @State private var ringAngle: Double?
     @State private var selectedRing: String?
     private var theme: WorkspaceTheme { .named(themeName) }
     private var key: String { MonthlyPlan.key(month) }
@@ -338,7 +336,6 @@ struct RootView: View {
         month = date
         selectedDay = defaultDate
         selectedRing = nil
-        ringAngle = nil
         activityCategory = ""
     }
     private func shift(_ amount: Int, by unit: Calendar.Component = .month) {
@@ -467,6 +464,10 @@ struct RootView: View {
             if !period.contains(Date()) { shift(-1) }
             BudgetStore.synchronizeWidget(startDay: startDay)
             #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-ChartPreview") {
+                tab = 2
+                if ProcessInfo.processInfo.arguments.contains("-ShowFlow") { showFlow = true }
+            }
             if ProcessInfo.processInfo.arguments.contains("-CheckPopulatedLaunch"),
                entries.count == 400, pending.count >= 392, tab == 1 {
                 let marker = URL.documentsDirectory.appending(path: "activity-ready")
@@ -677,13 +678,6 @@ struct RootView: View {
         var parts = t.rows.filter { $0.kind == .expense && $0.planned > 0 }.map { RingPart(id:$0.id,name:$0.name,value:$0.planned,color:palette[abs($0.colorIndex % palette.count)]) }
         parts += [.init(id:"savings",name:"Savings & investments",value:t.plannedSavings,color:Color(hex:0x55a06b)),.init(id:"free",name:"Unallocated",value:t.unallocated,color:Color(hex:0x2d6345))].filter { $0.value > 0 }; return parts
     }
-    private var flowParts: [RingPart] {
-        if !tracking { return ringParts }
-        var parts = totals.rows.filter { $0.actual > 0 }.map { RingPart(id:$0.id,name:$0.name,value:$0.actual,color:palette[abs($0.colorIndex % palette.count)]) }
-        let left = totals.expectedIncome - totals.actualExpenses - totals.actualSavings
-        if left > 0 { parts.append(.init(id:"free",name:"Not yet spent",value:left,color:Color(hex:0x8dc49a))) }
-        return parts
-    }
     private var ringControl: some View {
         HStack(spacing: 2) {
             ForEach([false, true], id: \.self) { mode in
@@ -691,7 +685,6 @@ struct RootView: View {
                     withAnimation(motion) {
                         tracking = mode
                         selectedRing = nil
-                        ringAngle = nil
                     }
                 } label: {
                     Label(mode ? "Tracking" : "Budget", systemImage: mode ? "chart.bar" : "chart.pie")
@@ -707,94 +700,91 @@ struct RootView: View {
             .frame(maxWidth: 310).frame(maxWidth: .infinity)
     }
 
-    // Keep the icon on the sector bisector. Crowded categories remain available in the chip row.
-    private func ringIcons(_ parts: [RingPart], total: Int64) -> some View {
-        var seen: [CGPoint] = []
-        var positions: [String: CGPoint] = [:]
-        var sum = 0.0
-        for part in parts {
-            let fraction = Double(part.value) / Double(total)
-            let angle = (sum + fraction / 2) * 2 * Double.pi
-            sum += fraction
-            let point = CGPoint(x: sin(angle) * 109, y: -cos(angle) * 109)
-            if seen.allSatisfy({ max(abs($0.x - point.x), abs($0.y - point.y)) >= 46 }) {
-                positions[part.id] = point
-                seen.append(point)
-            }
-        }
+    private func selectSlice(_ part: RingPart) {
+        withAnimation(motion) { selectedRing = selectedRing == part.id ? nil : part.id }
+    }
+
+    private func wheel(_ parts: [RingPart], center: Int64, percent: String) -> some View {
+        let geometry = BudgetWheel(amounts: parts.map(\.value), showIcons: !tracking)
+        let selection = parts.first { $0.id == selectedRing }
         return ZStack {
-            ForEach(parts) { part in
-                if let point = positions[part.id] {
-                    Button {
-                        withAnimation(motion) { selectedRing = selectedRing == part.id ? nil : part.id }
-                    } label: {
+            if parts.isEmpty {
+                Circle().stroke(theme.border, lineWidth: 26).frame(width: 150, height: 150)
+            } else {
+                Chart(parts) { part in
+                    SectorMark(angle: .value(part.name, part.value),
+                               innerRadius: .ratio(0.72), outerRadius: .ratio(selection?.id == part.id ? 1 : 0.94), angularInset: 1.1)
+                        .cornerRadius(3)
+                        .foregroundStyle(part.color)
+                        .opacity(selection == nil || selection?.id == part.id ? 1 : 0.65)
+                }
+                .chartLegend(.hidden)
+                .frame(width: 190, height: 190)
+                .budgetReveal(.ring, trigger: key + String(tracking))
+                .allowsHitTesting(false)
+
+                ForEach(Array(parts.enumerated()), id: \.element.id) { index, part in
+                    if let point = geometry.icons[index] {
                         Image(systemName: categoryIcon(part.name, kind: part.id == "free" || part.id == "savings" ? .savings : .expense))
                             .font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
                             .frame(width: 32, height: 32).background(part.color, in: Circle())
                             .overlay(Circle().stroke(theme.surface, lineWidth: 2))
-                            .scaleEffect(selectedRing == part.id && !reduceMotion ? 1.12 : 1)
-                            .frame(width: 46, height: 46).contentShape(Rectangle())
-                    }.buttonStyle(BudgetPressStyle())
-                        .accessibilityLabel(part.name).accessibilityValue(Money.format(part.value))
-                        .offset(x: point.x, y: point.y)
+                            .scaleEffect(selection?.id == part.id && !reduceMotion ? 1.12 : 1)
+                            .offset(x: point.x, y: point.y)
+                    }
+                }.allowsHitTesting(false)
+            }
+            VStack(spacing: 3) {
+                Text(selection.map { Money.format($0.value) } ?? (tracking ? Money.format(center) : percent))
+                    .font(.system(size: tracking || selection != nil ? 24 : 32, weight: .heavy)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.45).frame(width: 110)
+                    .contentTransition(.numericText())
+                    .foregroundStyle(selection?.color ?? (center < 0 ? theme.negative : theme.positive))
+                Text(selection?.name ?? (tracking ? "remaining" : "savings & free"))
+                    .font(.caption2.weight(.semibold)).foregroundStyle(theme.muted)
+                    .lineLimit(2).multilineTextAlignment(.center).frame(width: 104)
+            }.allowsHitTesting(false)
+        }
+        .frame(width: geometry.radius * 2, height: geometry.radius * 2)
+        .contentShape(Circle())
+        .onTapGesture(coordinateSpace: .local) { point in
+            switch geometry.hit(x: point.x - geometry.radius, y: point.y - geometry.radius) {
+            case .sector(let index): selectSlice(parts[index])
+            case .center:
+                if selection != nil { withAnimation(motion) { selectedRing = nil } }
+                else { showFlow = true }
+            case nil: break
+            }
+        }
+        .accessibilityRepresentation {
+            VStack {
+                Button("Money flow") { showFlow = true }
+                    .accessibilityValue(tracking ? Money.format(center) : percent)
+                ForEach(parts) { part in
+                    Button(part.name) { selectSlice(part) }
+                        .accessibilityValue(Money.format(part.value))
+                        .accessibilityAddTraits(selection?.id == part.id ? .isSelected : [])
                 }
             }
         }
+        .frame(maxWidth: .infinity)
+        .animation(motion, value: center)
     }
 
     private var ring: some View {
         let parts = ringParts
-        let total = max(1,parts.reduce(Int64(0)) { $0 + $1.value })
         let summary = totals
         let center = tracking ? summary.spendingLeft : totals.plannedSavings + totals.unallocated
         return card {
             ringControl
             let income = tracking ? summary.spendingLimit : summary.plannedIncome
             let percent = !tracking && income > 0 ? (Double(center) / Double(income)).formatted(.percent.precision(.fractionLength(0))) : "—"
-            ZStack {
-                if parts.isEmpty {
-                    Circle().stroke(theme.border, lineWidth: 26).frame(width: 150, height: 150)
-                } else {
-                    Chart(parts) { part in
-                        SectorMark(angle: .value(part.name, part.value),
-                                   innerRadius: .ratio(0.72), outerRadius: .ratio(selectedRing == part.id ? 1 : 0.94), angularInset: 1.1)
-                            .cornerRadius(3)
-                            .foregroundStyle(part.color)
-                            .opacity(selectedRing == nil || selectedRing == part.id ? 1 : 0.65)
-                    }
-                    .chartLegend(.hidden)
-                    .chartAngleSelection(value: $ringAngle)
-                    .frame(width: 190, height: 190)
-                    .budgetReveal(.ring, trigger: key + String(tracking))
-                    .animation(motion, value: selectedRing)
-                    .onChange(of: ringAngle) { _, angle in
-                        guard let angle else { return }
-                        var end = 0.0
-                        selectedRing = parts.first { part in
-                            end += Double(part.value)
-                            return angle < end
-                        }?.id
-                    }
-                }
-                if !tracking { ringIcons(parts, total: total) }
-                VStack(spacing: 3) {
-                    Text(tracking ? Money.format(center) : percent)
-                        .font(.system(size: tracking ? 24 : 32, weight: .heavy)).monospacedDigit()
-                        .lineLimit(1).minimumScaleFactor(0.45).frame(width: 110)
-                        .contentTransition(.numericText())
-                        .foregroundStyle(center < 0 ? theme.negative : theme.positive)
-                    Text(tracking ? "remaining" : "savings & free")
-                        .font(.caption2.weight(.semibold)).foregroundStyle(theme.muted)
-                }.allowsHitTesting(false)
-            }
-            .frame(maxWidth: .infinity).frame(height: tracking ? 212 : 258)
-            .animation(motion, value: tracking)
-            .animation(motion, value: center)
+            wheel(parts, center: center, percent: percent)
             if !tracking && !parts.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
                         ForEach(parts) { part in
-                            Button { withAnimation(motion) { selectedRing = selectedRing == part.id ? nil : part.id } } label: {
+                            Button { selectSlice(part) } label: {
                                 Label(part.name, systemImage: categoryIcon(part.name, kind: part.id == "free" || part.id == "savings" ? .savings : .expense))
                                     .font(.caption.bold()).padding(.horizontal, 12).frame(minHeight: 44)
                                     .background(part.color.opacity(selectedRing == part.id ? 0.3 : 0.12), in: Capsule())
@@ -809,7 +799,7 @@ struct RootView: View {
                     Text(part.name)
                     Spacer()
                     Text(Money.format(part.value)).bold()
-                    Button { selectedRing = nil; ringAngle = nil } label: { Image(systemName: "xmark.circle.fill") }
+                    Button { withAnimation(motion) { selectedRing = nil } } label: { Image(systemName: "xmark.circle.fill") }
                         .accessibilityLabel("Close breakdown")
                 }.font(.caption)
                 if let row = summary.rows.first(where: { $0.id == part.id }) {
@@ -922,7 +912,16 @@ struct RootView: View {
                 Button("+ Add a group") { editGroup = WorkspaceGroup(name:"",kind:.expense,categories:[],colorIndex:prefs.groups.count) }.font(.subheadline.weight(.bold)).frame(maxWidth:.infinity)
             }
             card { Button { showGroups = true } label: { Label("Manage my groups",systemImage:"square.grid.2x2").font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity) } }
-            card { Button { showFlow = true } label: { HStack { Spacer(); Text("Where your money goes").font(.headline); Spacer(); Image(systemName:"arrow.up.left.and.arrow.down.right") } }; WorkspaceFlow(parts:flowParts, source:tracking ? "Expected income" : "Planned income", income:tracking ? totals.expectedIncome : totals.plannedIncome, theme:theme).frame(minHeight:190) }
+            card {
+                Button { showFlow = true } label: {
+                    HStack {
+                        Text("Where your money goes").font(.headline)
+                        Spacer()
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }
+                WorkspaceFlow(summary: totals, tracking: tracking, theme: theme)
+            }
         }
     }
     @ViewBuilder private var refundReview: some View {
@@ -1890,7 +1889,21 @@ struct RootView: View {
             close()
         })
     }
-    private var flowDetail: some View { NavigationStack { ScrollView { VStack(spacing:16) { BudgetSegments("Mode", selection: $tracking, options: [(false, "Budget"), (true, "Tracking")]); WorkspaceFlow(parts:flowParts,source:tracking ? "Expected income" : "Planned income",income:tracking ? totals.expectedIncome : totals.plannedIncome,theme:theme).frame(minHeight:340); Text(tracking ? "Recorded spending and contributions only. Upcoming payments are excluded." : "Planned groups, savings and unallocated funds.").font(.caption).foregroundStyle(theme.muted) }.padding() }.background(theme.background).navigationTitle("Money flow").toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { showFlow = false } } } } }
+    private var flowDetail: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    BudgetSegments("Mode", selection: $tracking, options: [(false, "Budget"), (true, "Tracking")])
+                    card { WorkspaceFlow(summary: totals, tracking: tracking, theme: theme, expanded: true) }
+                    Text(tracking ? "Recorded spending and contributions only. Upcoming payments are excluded." :
+                            "Planned groups, savings and unallocated funds.")
+                        .font(.caption).foregroundStyle(theme.muted)
+                }.padding()
+            }
+            .background(theme.background).navigationTitle("Money flow")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showFlow = false } } }
+        }
+    }
     private func openSettingsDestination() {
         if openWalletWhenSettingsClose {
             openWalletWhenSettingsClose = false
@@ -2288,13 +2301,111 @@ private struct GroupEditor: View {
     }
 }
 private struct WorkspaceFlow: View {
-    let parts: [RingPart]
-    let source: String
-    let income: Int64
+    let summary: WorkspaceTotals
+    let tracking: Bool
     let theme: WorkspaceTheme
+    var expanded = false
+    @ScaledMetric(relativeTo: .caption) private var minimumRow: CGFloat = 52
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private func branchColor(_ branch: MoneyFlow.Branch) -> Color {
+        switch branch {
+        case .spending: return theme.gold
+        case .saving: return theme.positive
+        case .available: return theme.deep
+        }
+    }
+
+    private func color(_ item: MoneyFlow.Destination) -> Color {
+        item.branch == .spending ? palette[abs(item.colorIndex % palette.count)] : branchColor(item.branch)
+    }
+
+    private func ribbon(from x: CGFloat, _ y: CGFloat, to end: CGFloat, _ target: CGFloat, width: CGFloat) -> Path {
+        let mid = (x + end) / 2
+        var path = Path()
+        path.move(to: CGPoint(x: x, y: y))
+        path.addCurve(to: CGPoint(x: end, y: target),
+                      control1: CGPoint(x: mid, y: y), control2: CGPoint(x: mid, y: target))
+        path.addLine(to: CGPoint(x: end, y: target + width))
+        path.addCurve(to: CGPoint(x: x, y: y + width),
+                      control1: CGPoint(x: mid, y: target + width), control2: CGPoint(x: mid, y: y + width))
+        path.closeSubpath()
+        return path
+    }
+
+    private func diagram(_ flow: MoneyFlow, bands: [MoneyFlow.Band], span: CGFloat) -> some View {
+        Canvas { context, size in
+            let mid = size.width * 0.42
+            let end = size.width - 5
+            for band in bands {
+                let branch = branchColor(band.item.branch)
+                let destination = color(band.item)
+                let first = ribbon(from: 4, band.sourceY, to: mid, band.branchY, width: band.thickness)
+                let last = ribbon(from: mid, band.branchY, to: end, band.targetY, width: band.thickness)
+                context.fill(first, with: .color(branch.opacity(0.46)))
+                context.fill(last, with: .linearGradient(
+                    Gradient(colors: [branch.opacity(0.46), destination.opacity(0.72)]),
+                    startPoint: CGPoint(x: mid, y: 0), endPoint: CGPoint(x: end, y: 0)))
+                context.fill(Path(CGRect(x: mid - 2, y: band.branchY, width: 4, height: band.thickness)),
+                             with: .color(branch))
+                context.fill(Path(CGRect(x: end, y: band.targetY, width: 5, height: band.thickness)),
+                             with: .color(destination))
+            }
+            var start = (size.height - span) / 2
+            for (amount, tint) in [(flow.income, theme.deep), (flow.credits, theme.positive), (flow.gap, theme.negative)] where amount > 0 {
+                let height = span * CGFloat(amount) / CGFloat(flow.total)
+                context.fill(Path(CGRect(x: 0, y: start, width: 5, height: height)), with: .color(tint))
+                start += height
+            }
+        }
+        .budgetReveal(.horizontal, trigger: String(tracking) + String(flow.total))
+        .accessibilityHidden(true).allowsHitTesting(false)
+    }
+
+    private func source(_ name: String, _ amount: Int64, _ tint: Color) -> some View {
+        HStack {
+            RoundedRectangle(cornerRadius: 2).fill(tint).frame(width: 5, height: 20)
+            Text(name)
+            Spacer(minLength: 4)
+            Text(Money.format(amount)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
+        }.font(.subheadline.bold()).accessibilityElement(children: .combine)
+    }
+
     var body: some View {
-        if parts.isEmpty { Text("Set your income and group budgets to see your money flow.").font(.caption).foregroundStyle(theme.muted).frame(maxWidth:.infinity,minHeight:100) }
-        else { HStack(spacing:4) { VStack(alignment:.leading,spacing:4) { Text(source).font(.caption2.weight(.semibold)); Text(Money.format(income)).font(.caption2.weight(.bold)); if parts.reduce(Int64(0),{$0+$1.value}) > income { Text("Funding gap").font(.caption2).foregroundStyle(theme.negative); Text(Money.format(parts.reduce(Int64(0),{$0+$1.value})-income)).font(.caption2.weight(.bold)).foregroundStyle(theme.negative) } }.frame(width:70,alignment:.leading); Canvas { ctx,size in let total = max(Int64(1),parts.reduce(0){$0+$1.value}); let h = max(1,size.height-8); let rowHeight = size.height/CGFloat(parts.count); var offset:CGFloat = 4; for (index,part) in parts.enumerated() { let width = h*CGFloat(part.value)/CGFloat(total); let endY = rowHeight*(CGFloat(index)+0.5); let endWidth = min(width,rowHeight*0.7); var path=Path(); path.move(to:CGPoint(x:0,y:offset)); path.addCurve(to:CGPoint(x:size.width,y:endY-endWidth/2),control1:CGPoint(x:size.width*0.48,y:offset),control2:CGPoint(x:size.width*0.52,y:endY-endWidth/2)); path.addLine(to:CGPoint(x:size.width,y:endY+endWidth/2)); path.addCurve(to:CGPoint(x:0,y:offset+width),control1:CGPoint(x:size.width*0.52,y:endY+endWidth/2),control2:CGPoint(x:size.width*0.48,y:offset+width)); path.closeSubpath(); ctx.fill(path,with:.color(part.color.opacity(0.55))); offset += width } }.budgetReveal(.horizontal, trigger: source); VStack(spacing:0) { ForEach(parts) { part in VStack(alignment:.leading,spacing:2) { Text(part.name).font(.caption2).lineLimit(2); Text(Money.format(part.value)).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.5) }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading) } }.frame(width:100) } }
+        let flow = MoneyFlow(summary: summary, tracking: tracking)
+        let span: CGFloat = min(expanded ? 245 : 158, CGFloat(flow.destinations.count) * 52 + 42)
+        let bands = flow.bands(span: span, minimumRow: minimumRow)
+        let height = bands.reduce(CGFloat.zero) { $0 + $1.rowHeight }
+        VStack(alignment: .leading, spacing: 10) {
+            if bands.isEmpty {
+                Text("Set your income and group budgets to see your money flow.")
+                    .font(.caption).foregroundStyle(theme.muted)
+            } else {
+                source(tracking ? "Expected income" : "Planned income", flow.income, theme.deep)
+                if flow.credits > 0 { source("Net credits", flow.credits, theme.positive) }
+                if flow.gap > 0 { source("Funding gap", flow.gap, theme.negative) }
+                Divider()
+                if typeSize.isAccessibilitySize {
+                    ForEach(bands) { band in
+                        source(band.item.name, band.item.amount, color(band.item))
+                    }
+                } else {
+                    HStack(spacing: 9) {
+                        diagram(flow, bands: bands, span: span).frame(height: height)
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(bands) { band in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(band.item.name).font(.caption).lineLimit(2).minimumScaleFactor(0.8)
+                                    Text(Money.format(band.item.amount)).font(.subheadline.bold())
+                                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                                }.frame(height: band.rowHeight).accessibilityElement(children: .combine)
+                            }
+                        }.frame(width: expanded ? 125 : 110, alignment: .leading)
+                    }
+                }
+            }
+        }
+        .foregroundStyle(theme.ink)
     }
 }
 // One concrete child per lazy-list element. Keep row actions outside
