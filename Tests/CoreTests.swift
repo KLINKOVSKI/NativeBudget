@@ -2,6 +2,42 @@ import Foundation
 
 @main struct CoreTests {
     // All fixture transactions, merchants, dates and amounts are synthetic.
+    static func testCategoryEdits() throws {
+        let key = "2026-7"
+        let shared = WorkspaceGroup(name: "Housing", kind: .expense, categories: ["Mortgage", "Building charges"],
+                                    colorIndex: 1, targets: ["2026-6": 166000, "2026-10": 181000])
+        let first = shared.allocating(157000, to: "Mortgage", key: key)
+        precondition(first.target(key) == 166000 && first.target("2026-6") == 166000)
+        let filled = first.allocating(9000, to: "Building charges", key: key)
+        let changed = filled.allocating(161025, to: "Mortgage", key: key)
+        precondition(changed.target(key) == 170025 && changed.target("2026-8") == 170025)
+        precondition(changed.target("2026-10") == 181000)
+        let rows = changed.categoryProgress(key: key, entries: [], pending: [])
+        precondition(rows.map(\.allocated) == [161025, 9000])
+        precondition(changed.allocating(0, to: "Mortgage", key: key).target(key) == 9000)
+        precondition(changed.allocating(-1, to: "Mortgage", key: key) == changed)
+        let single = WorkspaceGroup(name: "Food", kind: .expense, categories: ["Food"], colorIndex: 0,
+                                    targets: ["2026-07": 40000])
+        let reduced = single.allocating(35000, to: "Food", key: key)
+        precondition(reduced.target("2026-07") == 35000 && reduced.target("2026-8") == 35000)
+        var prefs = WorkspacePreferences()
+        prefs.groups = [changed, reduced]
+        let data = try JSONEncoder().encode(prefs)
+        let saved = try JSONDecoder().decode(WorkspacePreferences.self, from: data)
+        precondition(saved.groups == prefs.groups)
+        var backup = FinanceBackup()
+        backup.exportWorkspace(saved)
+        let reopened = try FinanceBackup(data: backup.encoded()).workspacePreferences()
+        let housing = reopened.groups.first { $0.name == "Housing" }!
+        precondition(housing.target(key) == 170025)
+        let edited = housing.allocating(9500, to: "Building charges", key: key)
+        precondition(edited.target(key) == 170525 && edited.target("2026-8") == 170525)
+        let totals = WorkspaceTotals(entries: [], pending: [], groups: [edited], income: 0, key: key)
+        let options = WidgetSpending.options(totals, groups: [edited], key: key)
+        precondition(totals.spendingLimit == 170525 && options.first?.planned == 170525)
+        print("PASS: direct allocation edits, shared budgets, monthly inheritance, backup and widget limits")
+    }
+
     static func testHousingDetail() {
         let key = "2026-12"
         var housing = WorkspaceGroup(name: "Housing", kind: .expense,
@@ -269,6 +305,7 @@ import Foundation
         testSpendingPlan()
         try testWidgetChoices()
         testHousingDetail()
+        try testCategoryEdits()
         try testTrackingDirection()
         testMerchantHistory()
         let csv = "date;merchant;amount;category;type;currency\n2020-12-01;Example income;1000;Income;income;EUR\n2020-12-02;\"Shop; A\";24,50;Groceries;expense;EUR\n2020-12-02;\"Shop; A\";24,50;Groceries;expense;EUR\n2020-12-03;Example savings;100;Savings;savings;EUR\n2020-11-30;Other;99;Other;expense;EUR"

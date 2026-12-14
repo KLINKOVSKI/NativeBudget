@@ -324,6 +324,7 @@ struct RootView: View {
     @State private var editingPeriod = false
     @State private var draftStart = 1
     @State private var calendarMonth = true
+    @State private var allocationCategory: CategoryProgress?
     @State private var groupEntry: StoredEntry?
     @State private var showFlow = false
     @State private var statsIncome = false
@@ -2119,13 +2120,20 @@ struct RootView: View {
                     Text("Spent / allocated")
                 }.font(.caption.bold()).foregroundStyle(theme.muted)
                 ForEach(breakdown) { item in
-                    HStack {
-                        Text(item.name).font(.subheadline)
-                        Spacer(minLength: 6)
-                        Text(item.displayAmount).font(.subheadline.bold()).monospacedDigit()
-                            .lineLimit(1).minimumScaleFactor(0.65).layoutPriority(1)
-                            .foregroundStyle(item.spent > (item.allocated ?? .max) ? theme.negative : theme.ink)
-                    }.accessibilityElement(children: .combine)
+                    Button { allocationCategory = item } label: {
+                        HStack(spacing: 6) {
+                            Text(item.name).font(.subheadline)
+                            Spacer(minLength: 2)
+                            Text(item.displayAmount).font(.subheadline.bold()).monospacedDigit()
+                                .lineLimit(1).minimumScaleFactor(0.65).layoutPriority(1)
+                                .foregroundStyle(item.spent > (item.allocated ?? .max) ? theme.negative : theme.ink)
+                            Image(systemName: "pencil").font(.caption.bold()).foregroundStyle(theme.gold)
+                                .frame(width: 26, height: 26).background(theme.gold.opacity(0.12), in: Circle())
+                        }.frame(minHeight: 46).contentShape(Rectangle())
+                    }.buttonStyle(BudgetPressStyle())
+                        .accessibilityLabel(item.name + ", " + item.displayAmount)
+                        .accessibilityHint("Edit monthly allocation")
+                        .accessibilityIdentifier("allocation." + item.name)
                 }
                 if breakdown.contains(where: { $0.allocated == nil }) {
                     Text("A single amount shows spending without an individual limit.")
@@ -2136,7 +2144,10 @@ struct RootView: View {
     }
 
     private func groupDetail(_ initial: WorkspaceRow) -> some View {
-        let row = totals.rows.first(where: { $0.id == initial.id }) ?? initial
+        let rows = totals.rows
+        let row = rows.first(where: { $0.id == initial.id }) ?? rows.first(where: {
+            initial.groupID == nil && $0.name == initial.name && $0.kind == initial.kind
+        }) ?? initial
         let group = prefs.groups.first(where: { $0.id == row.groupID }) ?? WorkspaceGroup(name:row.name,kind:row.kind,categories:[row.name],colorIndex:row.colorIndex)
         let color = palette[abs(row.colorIndex % palette.count)]
         let matches = monthly.filter { item in
@@ -2187,7 +2198,7 @@ struct RootView: View {
                             Divider()
                         }
                     }
-                    if !group.categories.isEmpty {
+                    if row.id != "reserve" && !group.categories.isEmpty {
                         categoryBreakdown(group, entries: matches, scheduled: scheduled)
                     }
                     heading("Scheduled payments")
@@ -2197,6 +2208,17 @@ struct RootView: View {
                     card { occurrenceList(scheduled); if scheduled.isEmpty { Text("No scheduled payments.").foregroundStyle(theme.muted) } }
                 }.padding()
             }.background(theme.background).budgetInputs(theme).navigationTitle(row.name).navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement:.cancellationAction) { BudgetTool("Done", "checkmark") { detailGroup = nil } }; ToolbarItem(placement:.primaryAction) { BudgetTool("Edit", "pencil") { detailGroup = nil; DispatchQueue.main.asyncAfter(deadline:.now()+0.4) { editGroup = group } } } }
+        }
+        .sheet(item: $allocationCategory) { item in
+            CategoryAllocationEditor(group: group, category: item, key: key, periodStart: period.start, theme: theme) { updated in
+                var preferences = prefs
+                if let index = preferences.groups.firstIndex(where: { $0.id == updated.id }) {
+                    preferences.groups[index] = updated
+                } else {
+                    preferences.groups.append(updated)
+                }
+                preferencesData = try JSONEncoder().encode(preferences)
+            }
         }
     }
     private var periodEditor: some View {
@@ -2575,6 +2597,65 @@ struct RootView: View {
     }
     private func save() { do { try context.save(); BudgetStore.refreshWidget(context) } catch { context.rollback(); message = error.localizedDescription } }
 }
+private struct CategoryAllocationEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    let group: WorkspaceGroup
+    let category: CategoryProgress
+    let key: String
+    let periodStart: Date
+    let theme: WorkspaceTheme
+    let save: (WorkspaceGroup) throws -> Void
+    @State private var amount = ""
+    @State private var error: String?
+
+    private var draft: WorkspaceGroup? {
+        guard let cents = try? Money.cents(amount), cents >= 0 else { return nil }
+        return group.allocating(cents, to: category.name, key: key)
+    }
+
+    var body: some View {
+        EditorPage(title: category.name, theme: theme, close: { dismiss() }, cancelTitle: "Cancel",
+                   actionTitle: "Save allocation", action: {
+            guard let draft else { error = "Enter zero or a positive amount with up to two decimal places."; return }
+            do { try save(draft); dismiss() }
+            catch { self.error = error.localizedDescription }
+        }) {
+            EditorPanel(theme: theme) {
+                Text("Monthly allocation").font(.headline)
+                HStack {
+                    Text("€").font(.title2.bold()).foregroundStyle(theme.gold)
+                    TextField("0", text: $amount).keyboardType(.decimalPad)
+                        .font(.title2.bold()).monospacedDigit().accessibilityLabel("Allocation in euros")
+                    BudgetTool("Clear amount", "xmark") { amount = "" }
+                }
+                Text("Spent " + Money.format(category.spent)).font(.subheadline).foregroundStyle(theme.muted)
+            }
+            if let draft {
+                EditorPanel(theme: theme) {
+                    HStack {
+                        Text(group.name + " budget").font(.headline)
+                        Spacer()
+                        Text(Money.format(draft.target(key))).bold().monospacedDigit()
+                    }
+                    if draft.target(key) != group.target(key) {
+                        Text("Previously " + Money.format(group.target(key))).font(.subheadline).foregroundStyle(theme.muted)
+                    }
+                }
+            }
+            Text("Applies from " + periodStart.formatted(.dateTime.month(.wide).year()) +
+                 " until the next saved allocation. Payments stay unchanged.")
+                .font(.subheadline).foregroundStyle(theme.muted)
+            if let error { Text(error).foregroundStyle(theme.negative) }
+        }
+        .onAppear {
+            if let value = category.allocated {
+                amount = NSDecimalNumber(decimal: Decimal(value) / 100).stringValue
+            }
+        }
+        .onChange(of: amount) { error = nil }
+    }
+}
+
 private struct GroupEditor: View {
     @State var group: WorkspaceGroup
     let key: String
