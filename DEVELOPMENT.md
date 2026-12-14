@@ -178,7 +178,13 @@ Live cash forecast starts at assigned balances and includes outstanding occurren
 - Tap the full category row in a group to edit its monthly allocation. The editor shows spending and previews the revised group amount before saving. Cancel discards the draft. Saving uses the selected period and existing inheritance rules. It changes neither posted entries nor recurring payment amounts.
 - Shared budgets consume unassigned funds first. Fully allocated groups follow the change to their category amounts. Existing native backup adjustments count as unassigned funds. A single-category group uses its whole target. Saving an ungrouped category creates its budget group. Check existing personal groups and widget refresh on the signed device.
 
+## Amount formatting
+
+- Use Money.format for displayed cents, Money.currency for euro values and Money.compact for widget amounts. Use a regular space between groups of three integer digits, even for four-digit values. Keep local decimal separators and currency placement. Editable values, stored amounts, CSV, Shortcuts and backups retain their existing formats.
+
 ## Verification
+
+- [Spaced amounts build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49300225823) passed after retrying the queued jobs. All 18 core groups including French, German and US formatting, nine UI tests, populated launch and relaunch, app and widget compilation passed. Verified the downloaded IPA artifact digest and both executables.
 
 - [Allocation editor build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49289452429) passed 17 core groups and Release packaging. The simulator job passed on retry after a hosted runner allocation failure. All nine UI tests passed, including off-centre Mortgage editing, a €1,715 Housing total after saving €1,625, and cancellation preserving the €90 Building charges allocation. Inspected both editor and saved screenshots. Verified populated launch and relaunch, artifact digest, and app and widget executables.
 
