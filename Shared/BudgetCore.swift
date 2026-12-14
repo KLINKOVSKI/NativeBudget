@@ -426,6 +426,10 @@ struct CategoryProgress: Identifiable {
 }
 
 extension WorkspaceGroup {
+    // Backups encode the unassigned part of a native group as a synthetic
+    // allocation. It is not another category in a one-category envelope.
+    private var groupAdjustmentID: String { "a:native-target-" + (financeID ?? id.uuidString) }
+
     // A direct edit uses the existing monthly plan model. Preserve unassigned
     // funds in a shared envelope and never allocate its full value twice.
     func allocating(_ cents: Int64, to category: String, key: String) -> WorkspaceGroup {
@@ -446,7 +450,7 @@ extension WorkspaceGroup {
             return updated
         }
 
-        let adjustment = "a:native-target-" + (financeID ?? id.uuidString)
+        let adjustment = groupAdjustmentID
         var plan = items ?? []
         for name in categories where !plan.contains(where: { $0.category?.caseInsensitiveCompare(name) == .orderedSame }) {
             plan.append(.init(id: "c:native-" + name, name: name, category: name, base: 0, targets: [:]))
@@ -485,7 +489,7 @@ extension WorkspaceGroup {
             recurring[item.category.lowercased(), default: 0] += item.cents
         }
         let groupLimit = target(key)
-        let single = categories.count == 1 && !(items ?? []).contains { $0.category == nil }
+        let single = categories.count == 1 && !(items ?? []).contains { $0.category == nil && $0.id != groupAdjustmentID }
         var seen = Set<String>()
         return categories.compactMap { name in
             let category = name.lowercased()

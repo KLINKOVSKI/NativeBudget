@@ -28,6 +28,9 @@ import Foundation
         var backup = FinanceBackup()
         backup.exportWorkspace(saved)
         let reopened = try FinanceBackup(data: backup.encoded()).workspacePreferences()
+        let food = reopened.groups.first { $0.name == "Food" }!
+        precondition(food.categoryProgress(key: key, entries: [], pending: []).first?.allocated == 35000)
+        precondition(food.allocating(32000, to: "Food", key: key).target(key) == 32000)
         let housing = reopened.groups.first { $0.name == "Housing" }!
         precondition(housing.target(key) == 170025)
         let edited = housing.allocating(9500, to: "Building charges", key: key)
