@@ -91,8 +91,34 @@ public enum Money {
     public static func positive(_ text: String) throws -> Int64 {
         let n = try cents(text); guard n > 0 else { throw BudgetError.invalidAmount }; return n
     }
+    // Group the integer digits only. Keep the locale's currency placement,
+    // negative sign and decimal separator, including in four-digit amounts.
+    private static func spaced(_ ungrouped: String) -> String {
+        guard let start = ungrouped.firstIndex(where: { $0.isNumber }) else { return ungrouped }
+        let digits = ungrouped[start...].prefix(while: { $0.isNumber })
+        let count = digits.count
+        guard count > 3 else { return ungrouped }
+        var result = String(ungrouped[..<start])
+        var remaining = count
+        for digit in digits {
+            if remaining < count && remaining.isMultiple(of: 3) { result.append(" ") }
+            result.append(digit)
+            remaining -= 1
+        }
+        result += ungrouped[digits.endIndex...]
+        return result
+    }
+
     public static func format(_ cents: Int64) -> String {
-        (Decimal(cents) / 100).formatted(.currency(code: "EUR"))
+        currency(Decimal(cents) / 100)
+    }
+
+    static func currency(_ euros: Decimal, locale: Locale = .autoupdatingCurrent) -> String {
+        spaced(euros.formatted(.currency(code: "EUR").grouping(.never).locale(locale)))
+    }
+
+    static func compact(_ cents: Int64, locale: Locale = .autoupdatingCurrent) -> String {
+        spaced((Decimal(cents) / 100).formatted(.number.grouping(.never).precision(.fractionLength(0...2)).locale(locale)))
     }
 }
 public struct CategoryTotal: Identifiable, Equatable, Codable {

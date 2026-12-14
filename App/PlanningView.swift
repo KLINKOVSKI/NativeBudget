@@ -266,7 +266,7 @@ struct PlanningView: View {
         }
     }
 
-    private func euro(_ value: Double) -> String { value.formatted(.currency(code: "EUR")) }
+    private func euro(_ value: Double) -> String { Money.currency(Decimal(value)) }
 
     private func projectionChart(_ values: [Double], low: [Double], high: [Double], baseline: [Double]) -> some View {
         let color = WorkspaceTheme.named(projectionTheme).gold

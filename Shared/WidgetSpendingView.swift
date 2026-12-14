@@ -46,7 +46,7 @@ struct WidgetSpendingView: View {
     }
 
     private func amount(_ value: Int64) -> String {
-        (Decimal(value) / 100).formatted(.number.precision(.fractionLength(0...2)))
+        Money.compact(value)
     }
 
     var body: some View {
