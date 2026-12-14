@@ -2,6 +2,36 @@ import Foundation
 
 @main struct CoreTests {
     // All fixture transactions, merchants, dates and amounts are synthetic.
+    static func testHousingDetail() {
+        let key = "2026-12"
+        var housing = WorkspaceGroup(name: "Housing", kind: .expense,
+            categories: ["Mortgage", "Building charges"], colorIndex: 0, items: [
+                .init(id: "m", name: "Mortgage", category: "Mortgage", base: 140000, targets: ["2026-11": 157000]),
+                .init(id: "b", name: "Building charges", category: "Building charges", base: 9000, targets: [:])
+            ])
+        let due = WorkspaceOccurrence(id: "m1", date: Date(), name: "Mortgage", category: "Mortgage", kind: .expense, cents: 157000)
+        var payment = LedgerEntry(id: "m1", merchant: "Bank", cents: 157000, category: "mortgage", kind: .expense, source: "recurring")
+        let unpaid = housing.categoryProgress(key: key, entries: [], pending: [due])
+        precondition(unpaid[0].spent == 0 && unpaid[0].allocated == 157000 && unpaid[1].allocated == 9000)
+        precondition(unpaid[0].displayAmount == Money.format(0) + " / " + Money.format(157000))
+        let paid = housing.categoryProgress(key: key, entries: [payment], pending: [])
+        precondition(paid[0].spent == 157000 && paid[0].allocated == 157000)
+        housing.items = nil
+        housing.targets[key] = 166000
+        let fallback = housing.categoryProgress(key: key, entries: [], pending: [due])
+        precondition(fallback[0].allocated == 157000 && fallback[1].allocated == nil)
+        precondition(housing.categoryProgress(key: key, entries: [payment], pending: [])[0].allocated == 157000)
+        payment.source = "manual"
+        payment.splits = [.init(category: "Building charges", subcategory: "", cents: 4000),
+                          .init(category: "Food", subcategory: "", cents: 153000)]
+        let refund = LedgerEntry(merchant: "Refund", cents: -500, category: "Building charges", kind: .expense)
+        let split = housing.categoryProgress(key: key, entries: [payment, refund], pending: [])
+        precondition(split[1].spent == 3500 && split[0].spent == 0)
+        housing.categories = ["Mortgage"]
+        precondition(housing.categoryProgress(key: key, entries: [], pending: [])[0].allocated == 166000)
+        print("PASS: Housing category allocations, unpaid and paid commitments, group limits, splits and refunds")
+    }
+
     static func testWidgetChoices() throws {
         let names = ["Food", "Dining", "Travel", "Fun", "Shopping", "Health", "Gifts", "Mortgage"]
         let limits: [Int64] = [35000, 10000, 15000, 10000, 15000, 10000, 5000, 157000]
@@ -238,6 +268,7 @@ import Foundation
         testAccounts()
         testSpendingPlan()
         try testWidgetChoices()
+        testHousingDetail()
         try testTrackingDirection()
         testMerchantHistory()
         let csv = "date;merchant;amount;category;type;currency\n2020-12-01;Example income;1000;Income;income;EUR\n2020-12-02;\"Shop; A\";24,50;Groceries;expense;EUR\n2020-12-02;\"Shop; A\";24,50;Groceries;expense;EUR\n2020-12-03;Example savings;100;Savings;savings;EUR\n2020-11-30;Other;99;Other;expense;EUR"

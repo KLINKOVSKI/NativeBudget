@@ -103,6 +103,14 @@ final class InteractionTests: XCTestCase {
         check(app, "Cash forecast", "forecast")
     }
 
+    @MainActor func testHousingCategoryLimits() {
+        let app = launch("housing-detail")
+        XCTAssertTrue(app.staticTexts["Spent / allocated"].firstMatch.waitForExistence(timeout: 15))
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Mortgage", "570"))
+        XCTAssertTrue(row.firstMatch.waitForExistence(timeout: 8))
+        capture("housing-limits")
+    }
+
     @MainActor func testWidgetSettings() {
         let app = launch("settings")
         tap(app, "Widgets")
