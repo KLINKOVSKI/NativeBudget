@@ -5,33 +5,6 @@ import UniformTypeIdentifiers
 import WidgetKit
 
 let palette: [Color] = [Color(hex: 0x997410), Color(hex: 0x189c90), Color(hex: 0x1767ac), Color(hex: 0xbf654e), Color(hex: 0x8970d9), Color(hex: 0x458f63), Color(hex: 0x9a628d), Color(hex: 0x687b91)]
-extension Color {
-    init(hex: UInt32) { self.init(red: Double((hex >> 16) & 255) / 255, green: Double((hex >> 8) & 255) / 255, blue: Double(hex & 255) / 255) }
-}
-struct WorkspaceTheme {
-    let background: Color
-    let surface: Color
-    let ink: Color
-    let muted: Color
-    let border: Color
-    let header: Color
-    let deep: Color
-    let gold: Color
-    let positive: Color
-    let negative: Color
-    static func named(_ name: String) -> Self {
-        let values: [String: [UInt32]] = [
-            "Cream": [0xf5f1e9,0xffffff,0x302b25,0x786f65,0xebe5db,0x3e7c5e,0x14392f,0x8b6c3e,0x397858,0xbc4943],
-            "Forest": [0xe7eee8,0xffffff,0x263c31,0x5b7064,0xd7e2d9,0x32654a,0x234b36,0x668359,0x32654a,0xb34a59],
-            "Ocean": [0xeaf1f6,0xffffff,0x263b4b,0x586d7d,0xd7e3ed,0x286488,0x173f60,0x387d9f,0x397858,0xb34a59],
-            "Lavender": [0xf0edf8,0xffffff,0x3b324e,0x6d627d,0xe3dced,0x7255a3,0x49336f,0x8666b3,0x397858,0xb34a59],
-            "Rose": [0xf8eeee,0xfffdfc,0x47343a,0x79656c,0xeddee2,0xa45169,0x713448,0xb96880,0x397858,0xb34a59],
-            "Dark": [0x10151e,0x1b2330,0xedf1f7,0xaeb9ca,0x354153,0x304c68,0x203b5a,0xa7bdd3,0x9fd6ac,0xefa6ad]
-        ]
-        let c = (values[name] ?? values["Cream"]!).map { Color(hex: $0) }
-        return .init(background:c[0],surface:c[1],ink:c[2],muted:c[3],border:c[4],header:c[5],deep:c[6],gold:c[7],positive:c[8],negative:c[9])
-    }
-}
 enum BudgetRevealStyle { case ring, horizontal }
 
 private struct ChartSweep: Shape {
@@ -590,6 +563,7 @@ struct RootView: View {
             #endif
         }
         .onChange(of: startDay) { BudgetStore.refreshWidget(context) }
+        .onChange(of: themeName) { BudgetStore.refreshWidget(context) }
         .onChange(of: preferencesData) { BudgetStore.refreshWidget(context) }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -2328,9 +2302,27 @@ struct RootView: View {
         }
     }
 
+    private var currentWidgetPeriod: WorkspacePeriod { .active(at: Date(), startDay: startDay) }
+
+    private var currentWidgetOptions: [WorkspaceRow] {
+        let window = currentWidgetPeriod
+        let key = MonthlyPlan.key(window.start)
+        let preferences = prefs
+        let pending = BudgetStore.occurrences(in: window, entries: entries, rules: rules, preferences: preferences)
+        let summary = WorkspaceTotals(entries: entries.filter { window.contains($0.date) }.map(\.value),
+            pending: pending, groups: preferences.groups, income: preferences.plannedIncome(key),
+            key: key, allowance: preferences.allowance?.target(key))
+        return BudgetStore.widgetOptions(summary, preferences: preferences, key: key, entries: entries)
+    }
+
     private var settings: some View {
         NavigationStack {
             BudgetForm {
+                NavigationLink {
+                    WidgetSettingsView(options: currentWidgetOptions, start: currentWidgetPeriod.start)
+                } label: {
+                    BudgetLinkLabel(title: "Widgets", icon: "rectangle.grid.2x2.fill")
+                }
                 Text("Appearance").font(.headline)
                 let themes = ["Cream", "Forest", "Ocean", "Lavender", "Rose", "Dark"]
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 10) {

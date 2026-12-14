@@ -197,6 +197,24 @@ enum BudgetStore {
         }
     }
 
+    @MainActor static func widgetOptions(_ totals: WorkspaceTotals, preferences: WorkspacePreferences,
+                                         key: String, entries: [StoredEntry]) -> [WorkspaceRow] {
+        var rows = WidgetSpending.options(totals, groups: preferences.groups, key: key)
+        // Keep unbudgeted categories selectable even in months with no purchases.
+        var ids = Set(rows.map(\.id))
+        for entry in entries where entry.kindRaw == EntryKind.expense.rawValue {
+            for part in entry.value.expenseContributions {
+                let name = part.category.isEmpty ? "Uncategorized" : part.category
+                let id = "expense:" + name.lowercased()
+                guard ids.insert(id).inserted,
+                      !preferences.groups.contains(where: { $0.matches(.expense, part.category) }) else { continue }
+                rows.append(.init(id: id, name: name, kind: .expense, colorIndex: 7,
+                                  planned: 0, actual: 0, upcoming: 0, groupID: nil))
+            }
+        }
+        return rows
+    }
+
     @MainActor static func refreshWidget(_ context: ModelContext, force: Bool = false) {
         #if targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("-ChartPreview") { return }
@@ -211,6 +229,8 @@ enum BudgetStore {
             let next = WorkspacePeriod(month: current.end, startDay: startDay)
             let entries = try context.fetch(FetchDescriptor<StoredEntry>())
             let rules = try context.fetch(FetchDescriptor<RecurringRule>())
+            let choices = WidgetPreferences.load()
+            let theme = defaults.string(forKey: "workspaceTheme") ?? "Cream"
             let shared = WidgetBridge.directory != nil
             let reports = [current, next].map { period in
                 let ledger = entries.filter { period.contains($0.date) }.map(\.value)
@@ -219,7 +239,9 @@ enum BudgetStore {
                 let totals = WorkspaceTotals(entries: ledger, pending: pending, groups: preferences.groups,
                     income: preferences.plannedIncome(key), key: key, allowance: preferences.allowance?.target(key))
                 return WidgetReport(period: period, totals: totals,
-                    categories: shared ? MonthSummary(entries: ledger, period: period).categories : [])
+                    categories: shared ? MonthSummary(entries: ledger, period: period).categories : [],
+                    options: widgetOptions(totals, preferences: preferences, key: key, entries: entries),
+                    choices: choices, theme: theme)
             }
             try WidgetBridge.publish(reports, force: force)
             defaults.set(false, forKey: "widgetPublishFailed")

@@ -103,6 +103,23 @@ final class InteractionTests: XCTestCase {
         check(app, "Cash forecast", "forecast")
     }
 
+    @MainActor func testWidgetSettings() {
+        let app = launch("settings")
+        tap(app, "Widgets")
+        tap(app, "Small")
+        capture("widget-small")
+        tap(app, "Move Housing")
+        tap(app, "Exclude from total")
+        tap(app, "Wide")
+        XCTAssertTrue(app.buttons["Move Housing"].firstMatch.waitForExistence(timeout: 8))
+        capture("widget-wide")
+        tap(app, "Save widgets")
+        XCTAssertTrue(app.navigationBars["My NativeBudget"].waitForExistence(timeout: 12))
+        tap(app, "Widgets")
+        tap(app, "Small")
+        XCTAssertTrue(app.staticTexts["shown-3"].firstMatch.waitForExistence(timeout: 8))
+    }
+
     @MainActor func testGoalsWealthAndSettings() {
         let app = launch("activity")
         tap(app, "tab.0")

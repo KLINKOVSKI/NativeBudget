@@ -2,6 +2,39 @@ import Foundation
 
 @main struct CoreTests {
     // All fixture transactions, merchants, dates and amounts are synthetic.
+    static func testWidgetChoices() throws {
+        let names = ["Food", "Dining", "Travel", "Fun", "Shopping", "Health", "Gifts", "Mortgage"]
+        let limits: [Int64] = [35000, 10000, 15000, 10000, 15000, 10000, 5000, 157000]
+        let amounts: [Int64] = [21000, 12000, 9000, 8000, 5000, 4000, 3000, 157000]
+        let groups = names.indices.map { i in
+            WorkspaceGroup(name: names[i], kind: .expense, categories: [names[i]], colorIndex: i,
+                           targets: ["2026-6": limits[i]])
+        }
+        var ledger = names.indices.map { i in
+            LedgerEntry(merchant: "Private merchant", cents: amounts[i], category: names[i], kind: .expense)
+        }
+        ledger.append(LedgerEntry(merchant: "Income", cents: 370000, category: "Pay", kind: .income))
+        let due = WorkspaceOccurrence(id: "future", date: Date(), name: "Pending", category: "Food", kind: .expense, cents: 50000)
+        let totals = WorkspaceTotals(entries: ledger, pending: [due], groups: groups, income: 370000, key: "2026-7")
+        let options = WidgetSpending.options(totals, groups: groups, key: "2026-7")
+        let ids = options.map(\.id)
+        let wide = WidgetChoices(shown: Array(ids.prefix(4)), excluded: [ids[7]])
+        let small = WidgetChoices(shown: [ids[2], ids[0]], excluded: [ids[1]])
+        let report = WidgetReport(period: .init(month: Date(), startDay: 1), totals: totals, options: options,
+                                  choices: .init(small: small, wide: wide), theme: "Dark")
+        precondition(report.wide.total.spent == 62000 && report.wide.total.limit == 100000)
+        precondition(report.wide.rows.map(\.name) == ["Food", "Dining", "Travel", "Fun", "Other"])
+        precondition(report.wide.rows.last?.spent == 12000 && report.wide.rows.last?.limit == 30000)
+        precondition(report.wide.rows[1].ratio == 1.2 && report.wide.rows[0].ratio == 0.6)
+        precondition(report.small.rows.map(\.name) == ["Travel", "Food", "Other"])
+        precondition(report.small.total.spent == 207000 && report.small.total.limit == 247000)
+        let data = try JSONEncoder().encode(report)
+        let decoded = try JSONDecoder().decode(WidgetReport.self, from: data)
+        precondition(decoded == report && decoded.theme == "Dark")
+        precondition(!String(decoding: data, as: UTF8.self).contains("Private merchant"))
+        print("PASS: independent widget choices, limits, exclusions, Other, private summary and theme")
+    }
+
     static func testSpendingPlan() {
         let groceries = WorkspaceGroup(name: "Groceries", kind: .expense, categories: ["Groceries"],
                                        colorIndex: 1, targets: ["2026-11": 35000])
@@ -204,6 +237,7 @@ import Foundation
         print("PASS: early payment keeps the scheduled occurrence ID across a year boundary")
         testAccounts()
         testSpendingPlan()
+        try testWidgetChoices()
         try testTrackingDirection()
         testMerchantHistory()
         let csv = "date;merchant;amount;category;type;currency\n2020-12-01;Example income;1000;Income;income;EUR\n2020-12-02;\"Shop; A\";24,50;Groceries;expense;EUR\n2020-12-02;\"Shop; A\";24,50;Groceries;expense;EUR\n2020-12-03;Example savings;100;Savings;savings;EUR\n2020-11-30;Other;99;Other;expense;EUR"
