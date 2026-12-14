@@ -28,8 +28,9 @@ struct BudgetProvider: TimelineProvider {
 struct BudgetWidgetView: View {
     @Environment(\.widgetFamily) private var family
     let entry: BudgetWidgetEntry
-    private let green = Color(red: 0.08, green: 0.44, blue: 0.34)
-    private let coral = Color(red: 0.78, green: 0.28, blue: 0.21)
+    private var theme: WorkspaceTheme { .named(entry.report?.theme ?? "Cream") }
+    private var green: Color { theme.positive }
+    private var coral: Color { theme.negative }
 
     var body: some View {
         Group {
@@ -37,16 +38,23 @@ struct BudgetWidgetView: View {
             case .accessoryInline:
                 if let r = entry.report { Text("Left \(Money.format(r.left))").privacySensitive() }
                 else { Label("Open Tracking", systemImage: "chart.pie.fill") }
-            case .accessoryRectangular, .systemSmall:
-                VStack(alignment: .leading, spacing: 5) {
-                    if let r = entry.report {
-                        balance(r)
-                        if family == .systemSmall {
-                            progress(r)
-                            metric("Spent", r.spent)
-                            metric("Upcoming", r.due)
+            case .accessoryRectangular:
+                if let r = entry.report { balance(r) } else { shortcut }
+            case .systemSmall, .systemMedium:
+                if let r = entry.report {
+                    let wide = family == .systemMedium
+                    WidgetSpendingView(spending: wide ? r.wide : r.small, start: r.start,
+                                       wide: wide, themeName: r.theme).privacySensitive()
+                } else {
+                    VStack {
+                        shortcut
+                        if family == .systemMedium {
+                            HStack {
+                                action("Expense", "expense", "arrow.up.right", coral)
+                                action("Income", "income", "arrow.down.right", green)
+                            }
                         }
-                    } else { shortcut }
+                    }
                 }
             default:
                 VStack(alignment: .leading, spacing: 6) {
@@ -83,7 +91,8 @@ struct BudgetWidgetView: View {
             }
         }
         .widgetURL(URL(string: "nativebudget://tracking"))
-        .containerBackground(.background, for: .widget)
+        .foregroundStyle(theme.ink)
+        .containerBackground(for: .widget) { theme.background }
     }
 
     private var shortcut: some View {
@@ -128,7 +137,7 @@ struct BudgetWidgetView: View {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "BudgetOverview", provider: BudgetProvider()) { BudgetWidgetView(entry: $0) }
             .configurationDisplayName("Budget overview")
-            .description("Open Tracking, add an entry and see remaining funds when sharing is available.")
+            .description("Compare spending with your limits. Choose categories in Settings → Widgets.")
             .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryInline])
     }
 }

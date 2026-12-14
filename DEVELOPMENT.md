@@ -42,7 +42,7 @@ Observed in Kakeibo on the emulator with a test ledger. These are reference beha
 | Goals and stats | Goals, wishlist, reimbursements, loans, projections, trip date/tag tracking, category, merchant, weekly and monthly views | Match detailed PWA goal and reporting interactions. Sankey routes income through spending, saving and available branches to individual destinations. |
 | Appearance and icon | Original wallet art, asset metadata, theme settings, native haptics, ring and forecast interaction | Rendered SwiftUI comparison across orientations and Dynamic Type. |
 | Apple Pay | Preconfigured Record Budget Payment action, in-app setup for iOS 27 and earlier, optional card/date/ID, local EUR ledger with merchant rules, and CSV import. | Verify discovery in the Sideloadly build, the Wallet trigger on a real tap and card/amount values. A shareable iOS 27 automation template needs to be authored and exported from Shortcuts after the action is available. No deduplication across the two ingestion routes. FinanceKit requires an approved entitlement and eligible App Store distribution. |
-| Widgets | Home and Lock Screen shortcuts open Tracking. Medium and large widgets also open Expense and Income. Totals require a shared App Group or Keychain access group. | Check the receipt under Settings → Storage after re-signing and adding the widget on iPhone. |
+| Widgets | Small and Wide show spending vs limits and open Tracking. Large keeps Expense and Income. Totals require a shared App Group or Keychain access group. | Check the receipt under Settings → Storage after re-signing and adding the widget on iPhone. |
 | Wealth | Manual balances, transfers, account allocation and history, linked goals | Verify legacy balances and account assignments after backup restore. |
 
 ## Entry and category behavior
@@ -53,7 +53,7 @@ Observed in Kakeibo on the emulator with a test ledger. These are reference beha
 
 ## December 12 implementation
 
-- Tracking shows the spending amount left after net purchases and pending expenses. Without an expense plan, it uses expected income less savings commitments. The widget leads with Tracking and labels the separate posted balance as recorded net. Stats switches between expenses and income.
+- Tracking shows the spending amount left after net purchases and pending expenses. Without an expense plan, it uses expected income less savings commitments. The large widget leads with Tracking and labels the separate posted balance as recorded net. Stats switches between expenses and income.
 - Budget has a monthly amounts sheet with optional starter groups and a live allocation preview. Blank fields preserve existing targets. Merchant suggestions prioritize rules and history, then use exact local examples for expenses. Activity filters and group subtotals respect split categories.
 - Calendar shows scheduled income, outflows and combined day net. Add a schedule directly from a day or group. The editor previews the next due date within a year and uses a day grid. Forecast marks today and warns about negative period net from zero.
 - Remaining work includes testing Dynamic Type, navigation, calendar selection, group defaults and schedule confirmation on an iPhone. Account-backed Wealth, transfers and goal integration remain outside this revision. No SwiftData model, backup format, Wallet Shortcut or semicolon CSV changes.
@@ -157,11 +157,20 @@ Live cash forecast starts at assigned balances and includes outstanding occurren
 ## December 14 widget sharing
 
 - The app publishes current and next period totals on launch, foreground, changes to planning preferences and ledger saves. The same occurrence logic excludes posted payments in Tracking and the widget. Both use the period containing today, even before a custom monthly start day.
-- Shared installs include the five leading categories in the App Group summary. Private installs write numeric totals and dates using a device-only Keychain item. No transactions, merchants, category names or backup documents enter that item. A UUID receipt tracks whether the reader saw this version. Refresh widget requests a new receipt. After both periods expire the widget offers shortcuts until the app publishes again.
+- Shared installs include the five leading categories in the App Group summary. Private installs use a device-only Keychain item. The category widget update adds the displayed labels, limits and theme to the numeric totals and dates. No ledger rows, merchant fields or backup documents enter that item. A UUID receipt tracks whether the reader saw this version. Refresh widget requests a new receipt. After both periods expire the widget offers shortcuts until the app publishes again.
 - The optional NativeBudget-widget IPA has ad hoc signatures with a placeholder Keychain prefix. The final signer needs to replace the prefix and authorize the same default Keychain group on both targets. The standard unsigned IPA remains available. Keep the app identifier, signing account and widget extension when updating. Do not delete the existing private store.
 - Outstanding device checks include signing with Sideloadly, receipt after a real timeline refresh, Home and Lock Screen links, and updating after a Shortcut purchase. The simulator checks the summary in the app process and cannot prove sharing between separately signed processes.
 
+## Configurable small and wide widgets
+
+- Settings → Widgets has independent Small and Wide previews using the same SwiftUI layout and six theme palettes as the widgets. The app publishes theme changes. WidgetKit controls update timing, and iOS tinting may alter the appearance.
+- Up to four expense groups can be shown in order. Tap to replace a row, group it into Other or exclude it entirely. Hold and drag visible rows to order them. Save applies both sizes. Before customisation each size ranks active rows by posted spending then target. After customisation new rows go into Other. Choices are local preferences, separate from finance backups.
+- The total includes posted expenses net of refunds, including splits. Other adds both spending and inherited limits for the remaining included rows. Exclusions affect just that size. The limit uses the actual group target, without forecast adjustments or unassigned reserves. No limit displays a dash. Amber starts at 80% and red means over budget.
+- The user confirmed that the previous signed build displayed totals and actions on iPhone after trying both IPAs. Which signing variant was installed last remains unknown. Check category readability on physical widgets, theme refresh, and a purchase from the Shortcut after updating in place.
+
 ## Verification
+
+- [Category widget build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49260455862) passed 15 core groups, 8 UI tests, iPhone and widget Release packaging and simulator launch and relaunch with 400 transactions and at least 392 scheduled items. The UI test saved a Small exclusion while keeping Wide independent and reopened the editor. Reviewed both in-app previews in Cream, including all five rows. The Small selector was captured during its press animation. Verified the widget IPA artifact digest and both executables. Other theme palettes use the same view but were not visually inspected on device.
 
 - [Widget sharing build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49176713895) passed all 14 core test groups and the Release app and extension build. Both IPA artifact digests and executables were verified. The optional IPA passed the matching Keychain entitlement check before re-signing. All seven simulator UI tests passed. The in-app summary matched Tracking on launch and relaunch with 400 entries and at least 392 scheduled payments.
 

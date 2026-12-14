@@ -472,12 +472,86 @@ public struct WorkspacePeriod {
     }
     public func contains(_ date: Date) -> Bool { date >= start && date < end }
 }
-// This is the entire widget payload. Private storage never exports category names.
+struct WidgetChoices: Codable, Equatable {
+    var shown: [String] = []
+    var excluded: Set<String> = []
+
+    func visible(in rows: [WorkspaceRow]) -> [String] {
+        let available = Set(rows.map(\.id)).subtracting(excluded)
+        return Array(shown.filter { available.contains($0) }.prefix(4))
+    }
+}
+
+struct WidgetPreferences: Codable {
+    static let key = "budgetWidgetChoices.v1"
+    var small: WidgetChoices?
+    var wide: WidgetChoices?
+
+    static func load() -> Self {
+        guard let data = UserDefaults.standard.data(forKey: key) else { return Self() }
+        return (try? JSONDecoder().decode(Self.self, from: data)) ?? Self()
+    }
+}
+
+struct WidgetSpending: Codable, Equatable {
+    struct Row: Codable, Equatable {
+        let name: String
+        var spent, limit: Int64
+        var ratio: Double? { limit > 0 ? Double(spent) / Double(limit) : nil }
+    }
+    let rows: [Row]
+    let total: Row
+
+    static func defaults(_ rows: [WorkspaceRow]) -> WidgetChoices {
+        let ranked = rows.filter { $0.planned > 0 || $0.actual != 0 }
+            .sorted { $0.actual == $1.actual ? $0.planned > $1.planned : $0.actual > $1.actual }
+        return WidgetChoices(shown: Array(ranked.prefix(4).map(\.id)))
+    }
+
+    // Match Tracking's group and split assignments, but compare posted spending
+    // with the user's target, never an increased forecast or unassigned allowance.
+    static func options(_ totals: WorkspaceTotals, groups: [WorkspaceGroup], key: String) -> [WorkspaceRow] {
+        totals.rows.filter { $0.kind == .expense && $0.id != "reserve" }.map { row in
+            var result = row
+            result.planned = groups.first { $0.id == row.groupID }?.target(key) ?? 0
+            return result
+        }
+    }
+
+    init(_ options: [WorkspaceRow], choices: WidgetChoices?) {
+        let selection = choices ?? Self.defaults(options)
+        let shown = selection.visible(in: options)
+        var sum = Row(name: "Total", spent: 0, limit: 0)
+        var other = Row(name: "Other", spent: 0, limit: 0)
+        var displayed = [Row]()
+        for id in shown {
+            guard let row = options.first(where: { $0.id == id }) else { continue }
+            displayed.append(Row(name: String(row.name.prefix(32)), spent: row.actual, limit: row.planned))
+        }
+        for row in options where !selection.excluded.contains(row.id) {
+            sum.spent += row.actual
+            sum.limit += row.planned
+            if !shown.contains(row.id) {
+                other.spent += row.actual
+                other.limit += row.planned
+            }
+        }
+        rows = displayed + [other]
+        total = sum
+    }
+}
+
 struct WidgetReport: Codable, Equatable {
     let start, end: Date
     let left, limit, spent, due, income, saved: Int64
     let categories: [CategoryTotal]
-    init(period: WorkspacePeriod, totals: WorkspaceTotals, categories: [CategoryTotal] = []) {
+    let small, wide: WidgetSpending
+    let theme: String
+    init(period: WorkspacePeriod, totals: WorkspaceTotals, categories: [CategoryTotal] = [],
+         options: [WorkspaceRow] = [], choices: WidgetPreferences = .init(), theme: String = "Cream") {
+        self.theme = theme
+        small = WidgetSpending(options, choices: choices.small)
+        wide = WidgetSpending(options, choices: choices.wide)
         start = period.start
         end = period.end
         left = totals.spendingLeft
