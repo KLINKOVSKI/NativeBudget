@@ -168,7 +168,14 @@ Live cash forecast starts at assigned balances and includes outstanding occurren
 - The total includes posted expenses net of refunds, including splits. Other adds both spending and inherited limits for the remaining included rows. Exclusions affect just that size. The limit uses the actual group target, without forecast adjustments or unassigned reserves. No limit displays a dash. Amber starts at 80% and red means over budget.
 - The user confirmed that the previous signed build displayed totals and actions on iPhone after trying both IPAs. Which signing variant was installed last remains unknown. Check category readability on physical widgets, theme refresh, and a purchase from the Shortcut after updating in place.
 
+## Spending group category amounts
+
+- Group details show spent / allocated for each category with a positive limit. Use the selected period’s inherited item target, or the group target when the group covers just one category. In the absence of an individual limit, use the sum of posted and pending recurring commitments. A shared multi-category budget stays at group level. Rows without a limit or commitment show spending alone with an explanation.
+- The display change leaves ledger, backup, payment import and widget calculations unchanged. Confirm against the user's existing Housing setup on iPhone. The simulator used fictional category allocations.
+
 ## Verification
+
+- [Housing detail build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49266734277) passed 16 core groups, 9 UI tests, Release packaging and both populated launch checks. Reviewed the Housing screenshot showing €0 / €1,570 for Mortgage and €0 / €90 for Building charges. Tests also cover paid recurring amounts, inherited limits, split expenses and refunds. Verified the widget IPA artifact checksum and both executables.
 
 - [Category widget build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49260455862) passed 15 core groups, 8 UI tests, iPhone and widget Release packaging and simulator launch and relaunch with 400 transactions and at least 392 scheduled items. The UI test saved a Small exclusion while keeping Wide independent and reopened the editor. Reviewed both in-app previews in Cream, including all five rows. The Small selector was captured during its press animation. Verified the widget IPA artifact digest and both executables. Other theme palettes use the same view but were not visually inspected on device.
 

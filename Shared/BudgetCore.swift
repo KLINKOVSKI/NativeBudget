@@ -413,6 +413,51 @@ public struct WorkspaceGroup: Codable, Identifiable, Equatable {
         (self.kind == kind || (items != nil && kind == .expense)) && categories.contains { $0.caseInsensitiveCompare(category) == .orderedSame }
     }
 }
+struct CategoryProgress: Identifiable {
+    let name: String
+    let spent: Int64
+    let allocated: Int64?
+    var id: String { name }
+
+    var displayAmount: String {
+        guard let allocated else { return Money.format(spent) }
+        return Money.format(spent) + " / " + Money.format(allocated)
+    }
+}
+
+extension WorkspaceGroup {
+    // Detail rows use the same period, signed split amounts and pending IDs as the parent.
+    func categoryProgress(key: String, entries: [LedgerEntry], pending: [WorkspaceOccurrence]) -> [CategoryProgress] {
+        var posted = [String: Int64]()
+        var recurring = [String: Int64]()
+        for entry in entries where entry.kind != .income {
+            for part in entry.expenseContributions where matches(entry.kind, part.category) {
+                let category = part.category.lowercased()
+                posted[category, default: 0] += part.cents
+                if entry.source == "recurring" { recurring[category, default: 0] += part.cents }
+            }
+        }
+        for item in pending where item.kind != .income && matches(item.kind, item.category) {
+            recurring[item.category.lowercased(), default: 0] += item.cents
+        }
+        let groupLimit = target(key)
+        let single = categories.count == 1 && !(items ?? []).contains { $0.category == nil }
+        var seen = Set<String>()
+        return categories.compactMap { name in
+            let category = name.lowercased()
+            guard seen.insert(category).inserted else { return nil }
+            let limits = (items ?? []).filter { $0.category?.lowercased() == category }
+            let individual = limits.reduce(Int64(0)) { $0 + $1.target(key) }
+            let budget = single ? groupLimit : individual
+            // Once paid, a recurring item moves from pending to posted. Its
+            // commitment stays in the denominator unless a limit was set.
+            let denominator = budget > 0 ? budget : recurring[category, default: 0]
+            return CategoryProgress(name: name, spent: posted[category, default: 0],
+                                    allocated: denominator > 0 ? denominator : nil)
+        }
+    }
+}
+
 struct WorkspacePlanItem: Codable, Identifiable, Equatable {
     var id: String
     var name: String

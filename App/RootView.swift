@@ -519,6 +519,7 @@ struct RootView: View {
             if ProcessInfo.processInfo.arguments.contains("-ChartPreview") {
                 let page = ProcessInfo.processInfo.environment["BUDGET_SCREEN"] ?? "wheel"
                 switch page {
+                case "housing-detail": tab = 2; detailGroup = totals.rows.first { $0.name == "Housing" }
                 case "wealth": tab = 4
                 case "goals": tab = 0
                 case "loans": tab = 0; goalPage = .loans
@@ -2097,15 +2098,40 @@ struct RootView: View {
                        theme: theme, income: statsIncome)
         }
     }
-    private func categoryAmount(_ category: String, entries: [StoredEntry]) -> Int64 {
-        entries.reduce(Int64(0)) { total, item in
-            let value = item.value
-            if value.kind == .expense {
-                return total + value.expenseContributions.filter {
-                    $0.category.caseInsensitiveCompare(category) == .orderedSame
-                }.reduce(Int64(0)) { $0 + $1.cents }
+    private func categoryBreakdown(_ group: WorkspaceGroup, entries: [StoredEntry], scheduled: [WorkspaceOccurrence]) -> some View {
+        let breakdown = group.categoryProgress(key: key, entries: entries.map(\.value), pending: scheduled)
+        let shared = breakdown.count > 1 && group.target(key) > 0 &&
+            (group.items == nil || WorkspacePreferences.inherited(group.targets, at: key) != nil)
+        return VStack(alignment: .leading, spacing: 10) {
+            heading("Budget categories")
+            card {
+                if shared {
+                    HStack {
+                        Text("Shared group budget")
+                        Spacer()
+                        Text(Money.format(group.target(key))).bold()
+                    }
+                    Divider()
+                }
+                HStack {
+                    Text("Category")
+                    Spacer()
+                    Text("Spent / allocated")
+                }.font(.caption.bold()).foregroundStyle(theme.muted)
+                ForEach(breakdown) { item in
+                    HStack {
+                        Text(item.name).font(.subheadline)
+                        Spacer(minLength: 6)
+                        Text(item.displayAmount).font(.subheadline.bold()).monospacedDigit()
+                            .lineLimit(1).minimumScaleFactor(0.65).layoutPriority(1)
+                            .foregroundStyle(item.spent > (item.allocated ?? .max) ? theme.negative : theme.ink)
+                    }.accessibilityElement(children: .combine)
+                }
+                if breakdown.contains(where: { $0.allocated == nil }) {
+                    Text("A single amount shows spending without an individual limit.")
+                        .font(.caption).foregroundStyle(theme.muted)
+                }
             }
-            return total + (value.category.caseInsensitiveCompare(category) == .orderedSame ? value.cents : 0)
         }
     }
 
@@ -2161,8 +2187,9 @@ struct RootView: View {
                             Divider()
                         }
                     }
-                    heading("Budget categories")
-                    card { ForEach(group.categories,id:\.self) { category in HStack { Text(category); Spacer(); Text(Money.format(categoryAmount(category, entries: matches))).bold() } } }
+                    if !group.categories.isEmpty {
+                        categoryBreakdown(group, entries: matches, scheduled: scheduled)
+                    }
                     heading("Scheduled payments")
                     if row.id != "reserve" {
                         BudgetAction("Add recurring " + row.kind.title.lowercased(), "plus") { groupSchedule = group }

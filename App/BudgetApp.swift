@@ -15,6 +15,13 @@ import SwiftData
                 WorkspaceGroup(name: pair.0, kind: pair.0 == "Savings" ? .savings : .expense,
                                categories: [pair.0], colorIndex: index, targets: [key: pair.1])
             }
+            if ProcessInfo.processInfo.environment["BUDGET_SCREEN"] == "housing-detail" {
+                sample.groups[0] = WorkspaceGroup(name: "Housing", kind: .expense,
+                    categories: ["Mortgage", "Building charges"], colorIndex: 0, items: [
+                        .init(id: "mortgage", name: "Mortgage", category: "Mortgage", base: 157000, targets: [:]),
+                        .init(id: "charges", name: "Building charges", category: "Building charges", base: 9000, targets: [:])
+                    ])
+            }
             sample.salaryDay = 28
             UserDefaults.standard.register(defaults: ["workspacePreferences.v1": try JSONEncoder().encode(sample)])
             let preview = try ModelContainer(for: StoredEntry.self, RecurringRule.self, MonthlyPlan.self,
