@@ -109,6 +109,22 @@ final class InteractionTests: XCTestCase {
         let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Mortgage", "570"))
         XCTAssertTrue(row.firstMatch.waitForExistence(timeout: 8))
         capture("housing-limits")
+        tap(app, "allocation.Mortgage", x: 0.18)
+        tap(app, "Clear amount")
+        let field = app.textFields["Allocation in euros"].firstMatch
+        field.tap()
+        field.typeText("1625")
+        capture("allocation-editor")
+        tap(app, "Save allocation")
+        let updated = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Mortgage", "625"))
+        XCTAssertTrue(updated.firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "715")).firstMatch.waitForExistence(timeout: 8))
+        tap(app, "allocation.Building charges", x: 0.8)
+        tap(app, "Clear amount")
+        tap(app, "Cancel")
+        XCTAssertTrue(app.buttons["allocation.Building charges"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["allocation.Building charges"].firstMatch.label.contains("90"))
+        capture("housing-edited")
     }
 
     @MainActor func testWidgetSettings() {

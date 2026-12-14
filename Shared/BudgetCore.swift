@@ -426,6 +426,54 @@ struct CategoryProgress: Identifiable {
 }
 
 extension WorkspaceGroup {
+    // Backups encode the unassigned part of a native group as a synthetic
+    // allocation. It is not another category in a one-category envelope.
+    private var groupAdjustmentID: String { "a:native-target-" + (financeID ?? id.uuidString) }
+
+    // A direct edit uses the existing monthly plan model. Preserve unassigned
+    // funds in a shared envelope and never allocate its full value twice.
+    func allocating(_ cents: Int64, to category: String, key: String) -> WorkspaceGroup {
+        guard cents >= 0, categories.contains(where: { $0.caseInsensitiveCompare(category) == .orderedSame })
+        else { return self }
+        var updated = self
+        let parts = key.split(separator: "-").compactMap { Int($0) }
+        func write(_ amount: Int64, in values: inout [String: Int64]) {
+            // Imported months have padded numbers, native months do not.
+            if parts.count == 2 {
+                values.removeValue(forKey: String(format: "%04d-%02d", parts[0], parts[1]))
+                values.removeValue(forKey: "\(parts[0])-\(parts[1])")
+            }
+            values[key] = amount
+        }
+        if items == nil && categories.count == 1 {
+            write(cents, in: &updated.targets)
+            return updated
+        }
+
+        let adjustment = groupAdjustmentID
+        var plan = items ?? []
+        for name in categories where !plan.contains(where: { $0.category?.caseInsensitiveCompare(name) == .orderedSame }) {
+            plan.append(.init(id: "c:native-" + name, name: name, category: name, base: 0, targets: [:]))
+        }
+        let unassigned = plan.firstIndex { $0.id == adjustment }
+        let original = target(key)
+        let assigned = plan.filter { $0.id != adjustment }.reduce(Int64(0)) { $0 + $1.target(key) }
+        var remaining = cents
+        for index in plan.indices where plan[index].category?.caseInsensitiveCompare(category) == .orderedSame {
+            write(remaining, in: &plan[index].targets)
+            remaining = 0
+        }
+        let revised = plan.filter { $0.id != adjustment }.reduce(Int64(0)) { $0 + $1.target(key) }
+        let single = categories.count == 1 && !plan.contains { $0.category == nil && $0.id != adjustment }
+        let total = !single && original > assigned ? max(original, revised) : revised
+        if let unassigned { write(total - revised, in: &plan[unassigned].targets) }
+        if WorkspacePreferences.inherited(targets, at: key) != nil {
+            write(total, in: &updated.targets)
+        }
+        updated.items = plan
+        return updated
+    }
+
     // Detail rows use the same period, signed split amounts and pending IDs as the parent.
     func categoryProgress(key: String, entries: [LedgerEntry], pending: [WorkspaceOccurrence]) -> [CategoryProgress] {
         var posted = [String: Int64]()
@@ -441,7 +489,7 @@ extension WorkspaceGroup {
             recurring[item.category.lowercased(), default: 0] += item.cents
         }
         let groupLimit = target(key)
-        let single = categories.count == 1 && !(items ?? []).contains { $0.category == nil }
+        let single = categories.count == 1 && !(items ?? []).contains { $0.category == nil && $0.id != groupAdjustmentID }
         var seen = Set<String>()
         return categories.compactMap { name in
             let category = name.lowercased()

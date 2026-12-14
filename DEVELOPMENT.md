@@ -173,7 +173,14 @@ Live cash forecast starts at assigned balances and includes outstanding occurren
 - Group details show spent / allocated for each category with a positive limit. Use the selected period’s inherited item target, or the group target when the group covers just one category. In the absence of an individual limit, use the sum of posted and pending recurring commitments. A shared multi-category budget stays at group level. Rows without a limit or commitment show spending alone with an explanation.
 - The display change leaves ledger, backup, payment import and widget calculations unchanged. Confirm against the user's existing Housing setup on iPhone. The simulator used fictional category allocations.
 
+## Direct category allocation editing
+
+- Tap the full category row in a group to edit its monthly allocation. The editor shows spending and previews the revised group amount before saving. Cancel discards the draft. Saving uses the selected period and existing inheritance rules. It changes neither posted entries nor recurring payment amounts.
+- Shared budgets consume unassigned funds first. Fully allocated groups follow the change to their category amounts. Existing native backup adjustments count as unassigned funds. A single-category group uses its whole target. Saving an ungrouped category creates its budget group. Check existing personal groups and widget refresh on the signed device.
+
 ## Verification
+
+- [Allocation editor build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49289452429) passed 17 core groups and Release packaging. The simulator job passed on retry after a hosted runner allocation failure. All nine UI tests passed, including off-centre Mortgage editing, a €1,715 Housing total after saving €1,625, and cancellation preserving the €90 Building charges allocation. Inspected both editor and saved screenshots. Verified populated launch and relaunch, artifact digest, and app and widget executables.
 
 - [Housing detail build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49266734277) passed 16 core groups, 9 UI tests, Release packaging and both populated launch checks. Reviewed the Housing screenshot showing €0 / €1,570 for Mortgage and €0 / €90 for Building charges. Tests also cover paid recurring amounts, inherited limits, split expenses and refunds. Verified the widget IPA artifact checksum and both executables.
 
