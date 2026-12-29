@@ -104,37 +104,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/charts"
           echo "DEVICE=$DEVICE" >> "$GITHUB_ENV"
           echo "ID=$ID" >> "$GITHUB_ENV"
-      - name: Test taps, chart drags and wheel selection
-        timeout-minutes: 20
+      - name: Verify populated launch, relaunch and three foreground cycles
         run: |
           set -euo pipefail
-          TEST_ARGS=(-project NativeBudget.xcodeproj -scheme NativeBudget -configuration Release -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/NativeBudgetSim" -parallel-testing-enabled NO)
-          xcrun simctl io "$DEVICE" recordVideo --codec=h264 "$RUNNER_TEMP/charts/touches.mp4" &
-          recorder=$!
-          result=0
-          xcodebuild "${TEST_ARGS[@]}" -resultBundlePath "$RUNNER_TEMP/Touches.xcresult" test-without-building || result=$?
-          kill -INT "$recorder" || true
-          for attempt in {1..15}; do
-            kill -0 "$recorder" 2>/dev/null || break
-            sleep 1
-          done
-          if kill -0 "$recorder" 2>/dev/null; then kill -TERM "$recorder" || true; fi
-          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Touches.xcresult" --output-path "$RUNNER_TEMP/charts/tests" || true
-          # Keep the selected screenshots and the continuous recording, excluding duplicate XCTest movies.
-          test "$result" = 0
-      - name: Capture screen previews and verify populated relaunch
-        run: |
-          set -euo pipefail
-          previews="wheel flow stats activity income details categories optional account edit-account recurring filters groups plan imports trips stats-filters"
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            previews="wheel flow activity wealth goals loans projection calendar year tracking forecast stats stats-day stats-filters expense income amount details categories optional account edit-account transfer recurring filters settings groups period plan backup imports trips"
-          fi
-          for chart in $previews transaction-edit group-edit; do
-            SIMCTL_CHILD_BUDGET_SCREEN="$chart" xcrun simctl launch "$DEVICE" "$ID" -ChartPreview
-            if [[ "$chart" == wheel ]]; then sleep 16; else sleep 8; fi
-            xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/charts/$chart.png"
-            xcrun simctl terminate "$DEVICE" "$ID"
-          done
           MARKER="$(xcrun simctl get_app_container "$DEVICE" "$ID" data)/Documents/activity-ready"
           PID=$(xcrun simctl launch "$DEVICE" "$ID" -TestPopulatedLaunch -CheckPopulatedLaunch | awk '{print $NF}')
           echo "Started $ID ($PID)"
@@ -168,6 +140,38 @@ jobs:
             test -s "$MARKER"
             kill -0 "$PID"
             echo "Foreground cycle $cycle verified Activity and widget totals in the same process"
+          done
+          xcrun simctl terminate "$DEVICE" "$ID"
+      - name: Test taps, chart drags and wheel selection
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          TEST_ARGS=(-project NativeBudget.xcodeproj -scheme NativeBudget -configuration Release -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/NativeBudgetSim" -parallel-testing-enabled NO)
+          xcrun simctl io "$DEVICE" recordVideo --codec=h264 "$RUNNER_TEMP/charts/touches.mp4" &
+          recorder=$!
+          result=0
+          xcodebuild "${TEST_ARGS[@]}" -resultBundlePath "$RUNNER_TEMP/Touches.xcresult" test-without-building || result=$?
+          kill -INT "$recorder" || true
+          for attempt in {1..15}; do
+            kill -0 "$recorder" 2>/dev/null || break
+            sleep 1
+          done
+          if kill -0 "$recorder" 2>/dev/null; then kill -TERM "$recorder" || true; fi
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Touches.xcresult" --output-path "$RUNNER_TEMP/charts/tests" || true
+          # Keep the selected screenshots and the continuous recording, excluding duplicate XCTest movies.
+          test "$result" = 0
+      - name: Capture screen previews
+        run: |
+          set -euo pipefail
+          previews="wheel flow stats activity income details categories optional account edit-account recurring filters groups plan imports trips stats-filters"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            previews="wheel flow activity wealth goals loans projection calendar year tracking forecast stats stats-day stats-filters expense income amount details categories optional account edit-account transfer recurring filters settings groups period plan backup imports trips"
+          fi
+          for chart in $previews transaction-edit group-edit; do
+            SIMCTL_CHILD_BUDGET_SCREEN="$chart" xcrun simctl launch "$DEVICE" "$ID" -ChartPreview
+            if [[ "$chart" == wheel ]]; then sleep 16; else sleep 8; fi
+            xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/charts/$chart.png"
+            xcrun simctl terminate "$DEVICE" "$ID"
           done
           xcrun simctl shutdown "$DEVICE"
       - uses: actions/upload-artifact@v4
