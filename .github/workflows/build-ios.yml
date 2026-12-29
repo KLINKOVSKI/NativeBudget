@@ -155,6 +155,20 @@ jobs:
           kill -0 "$PID"
           test -s "$MARKER"
           echo "Activity relaunched with the populated store and verified widget totals"
+          for cycle in 1 2 3; do
+            xcrun simctl launch "$DEVICE" com.apple.Preferences
+            sleep 4
+            mv "$MARKER" "$MARKER.before-$cycle"
+            RESUMED=$(xcrun simctl launch "$DEVICE" "$ID" | awk '{print $NF}')
+            test "$RESUMED" = "$PID"
+            for attempt in {1..15}; do
+              if test -s "$MARKER"; then break; fi
+              sleep 1
+            done
+            test -s "$MARKER"
+            kill -0 "$PID"
+            echo "Foreground cycle $cycle verified Activity and widget totals in the same process"
+          done
           xcrun simctl shutdown "$DEVICE"
       - uses: actions/upload-artifact@v4
         if: always()

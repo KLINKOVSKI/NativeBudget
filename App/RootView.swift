@@ -515,7 +515,6 @@ struct RootView: View {
         .alert("Finance", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) { Button("OK") { message = nil } } message: { Text(message ?? "") }
         .task {
             if !period.contains(Date()) { shift(-1) }
-            BudgetStore.refreshWidget(context)
             #if targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("-ChartPreview") {
                 let page = ProcessInfo.processInfo.environment["BUDGET_SCREEN"] ?? "wheel"
@@ -554,25 +553,12 @@ struct RootView: View {
                 default: tab = 2
                 }
             }
-            if ProcessInfo.processInfo.arguments.contains("-CheckPopulatedLaunch"),
-               entries.count == 400, pending.count >= 392, tab == 1,
-               let report = WidgetBridge.timeline(at: Date()).first,
-               report.left == totals.spendingLeft, report.due == totals.scheduledExpenses,
-               report.spent == totals.actualExpenses {
-                let marker = URL.documentsDirectory.appending(path: "activity-ready")
-                try? Data("loaded".utf8).write(to: marker)
-            }
             #endif
         }
         .onChange(of: startDay) { BudgetStore.refreshWidget(context) }
         .onChange(of: themeName) { BudgetStore.refreshWidget(context) }
         .onChange(of: preferencesData) { BudgetStore.refreshWidget(context) }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                BudgetStore.refreshWidget(context)
-                widgetStatus = WidgetBridge.status
-            }
-        }
+        .task(id: scenePhase) { await refreshAfterActivation() }
         .onOpenURL { url in
             guard !adding else { return }
             switch url.absoluteString {
@@ -591,6 +577,25 @@ struct RootView: View {
         .sensoryFeedback(.selection, trigger: budgetView) { _, _ in haptics }
         .sensoryFeedback(.selection, trigger: tracking) { _, _ in haptics }
     }
+    @MainActor private func refreshAfterActivation() async {
+        guard scenePhase == .active else { return }
+        // Let the scene settle first. SwiftUI cancels this task on interruption.
+        do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+        guard !Task.isCancelled, scenePhase == .active else { return }
+        BudgetStore.refreshWidgetOnActivation(context)
+        if showSettings { widgetStatus = WidgetBridge.status }
+        #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-CheckPopulatedLaunch"),
+           entries.count == 400, pending.count >= 392, tab == 1,
+           let report = WidgetBridge.timeline(at: Date()).first,
+           report.left == totals.spendingLeft, report.due == totals.scheduledExpenses,
+           report.spent == totals.actualExpenses {
+            let marker = URL.documentsDirectory.appending(path: "activity-ready")
+            try? Data("loaded".utf8).write(to: marker)
+        }
+        #endif
+    }
+
     private var workspacePage: some View {
         ScrollView {
             VStack(spacing: 0) {
