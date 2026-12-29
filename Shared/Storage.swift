@@ -215,6 +215,18 @@ enum BudgetStore {
         return rows
     }
 
+    // Saves and preference changes publish immediately. A foreground transition
+    // only needs to initialise this process, retry a failure or roll the period.
+    @MainActor private static var publishedPeriod: WorkspacePeriod?
+
+    @MainActor static func refreshWidgetOnActivation(_ context: ModelContext) {
+        let defaults = UserDefaults.standard
+        let active = WorkspacePeriod.active(at: Date(), startDay: defaults.integer(forKey: "workspaceStartDay"))
+        if let publishedPeriod, publishedPeriod.start == active.start, publishedPeriod.end == active.end,
+           !defaults.bool(forKey: "widgetPublishFailed") { return }
+        refreshWidget(context)
+    }
+
     @MainActor static func refreshWidget(_ context: ModelContext, force: Bool = false) {
         #if targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("-ChartPreview") { return }
@@ -244,6 +256,7 @@ enum BudgetStore {
                     choices: choices, theme: theme)
             }
             try WidgetBridge.publish(reports, force: force)
+            publishedPeriod = current
             defaults.set(false, forKey: "widgetPublishFailed")
         } catch {
             defaults.set(true, forKey: "widgetPublishFailed")

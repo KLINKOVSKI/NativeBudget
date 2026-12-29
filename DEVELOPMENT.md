@@ -182,7 +182,15 @@ Live cash forecast starts at assigned balances and includes outstanding occurren
 
 - Use Money.format for displayed cents, Money.currency for euro values and Money.compact for widget amounts. Use a regular space between groups of three integer digits, even for four-digit values. Keep local decimal separators and currency placement. Editable values, stored amounts, CSV, Shortcuts and backups retain their existing formats.
 
+## Reopening after time in the background
+
+- The user reported another failure on reopening. Reloading the existing app restored access before any code changes. No new device report was available. The cause remains unknown. Do not attribute this to signing or the old December 13 stack overflow without new evidence. Preserve the installed app and export a Finance JSON backup while it opens.
+- Replaced the overlapping launch and foreground widget refreshes with a cancellable task after activation. Skip repeat ledger reads for a successfully published budget window in the same process. Changes to entries, rules, plans, appearance and widget preferences still publish directly. Retry failed publications and recalculate after a period change. Avoid reading receipt status on every activation outside Settings.
+- The simulator now checks three short background cycles after populated launch and relaunch, before the longer UI suite. Require the same process ID and a fresh marker verifying totals each time. Extended suspension, physical device memory pressure and sideloaded signatures remain untested.
+
 ## Verification
+
+- [Foreground verification](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/52524786864) passed all 18 core groups, nine UI tests, populated launch and relaunch with 400 entries and at least 392 scheduled payments, and all three foreground cycles. Verified the widget IPA artifact digest and both executables. Used Xcode 26.6 for this run after Xcode 27 runner delays. Only the runner labels differ from the workflow on main. This does not establish the cause of the phone failure.
 
 - [Spaced amounts build](https://github.com/KLINKOVSKI/NativeBudget/actions/runs/49300225823) passed after retrying the queued jobs. All 18 core groups including French, German and US formatting, nine UI tests, populated launch and relaunch, app and widget compilation passed. Verified the downloaded IPA artifact digest and both executables.
 
